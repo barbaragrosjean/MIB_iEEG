@@ -227,6 +227,9 @@ def plot_permutation_diagnostics(data):
     """Four figures: components, paired metrics, paired differences, spectra."""
     figures={};colors={'Unpermuted':'tab:blue','Permuted':'tab:orange'}
     suffix=f'{data["permutation"]} · k={data["n_components"]} · {len(data["matched_iterations"])} matched iterations'
+    fixed = data.get('comparison_design') == 'fixed_cv'
+    if fixed:
+        suffix=f'{data["permutation"]} · k={data["n_components"]} · one observed evaluation, {len(data["matched_iterations"])} null draws'
     fig,axes=plt.subplots(2,2,figsize=(13,8),layout='constrained')
     for row,part in enumerate(('train','test')):
         for col,metric in enumerate(('r','covariance')):
@@ -243,13 +246,14 @@ def plot_permutation_diagnostics(data):
         a=frame.query("run == 'Unpermuted'").set_index('iteration')[metric]
         b=frame.query("run == 'Permuted'").set_index('iteration')[metric]
         for iteration in data['matched_iterations']:
-            ax.plot([0,1],[a[iteration],b[iteration]],color='gray',alpha=.3,lw=.8)
+            ax.plot([0,1],[a.iloc[0] if fixed else a[iteration],b[iteration]],color='gray',alpha=.3,lw=.8)
         for x,series,color in [(0,a,'tab:blue'),(1,b,'tab:orange')]:
             ax.scatter(np.full(len(series),x),series,s=15,color=color,alpha=.6)
             ax.errorbar(x,series.mean(),yerr=series.std() if len(series)>1 else None,fmt='ks',capsize=5)
         ax.set(title=title,xticks=[0,1],xticklabels=['Unpermuted','Permuted'],ylabel='Held-out fold mean')
     axes.flat[-1].axis('off')
-    fig.suptitle('Held-out metrics · connected dots = matched iterations; black = mean ± SD\n'+suffix)
+    fig.suptitle(('Held-out metrics · lines share the sole observed value; black = mean ± SD\n' if fixed else
+                  'Held-out metrics · connected dots = matched iterations; black = mean ± SD\n')+suffix)
     figures['metrics']=fig
     fig,axes=plt.subplots(2,4,figsize=(18,8),layout='constrained')
     for ax,(metric,title) in zip(axes.flat,METRICS.items()):

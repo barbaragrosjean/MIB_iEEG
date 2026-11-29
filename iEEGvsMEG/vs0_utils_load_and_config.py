@@ -355,7 +355,7 @@ def meg_condition_arrays(out, n_conditions=2):
 
 
 def read_matched_pairs(path=MATCHED_PAIRS_CSV):
-    frame = pd.read_csv(path, dtype={'ieeg_subject': str, 'meg_subject': str})
+    frame = pd.read_csv(path, dtype={'ieeg_subject': str, 'meg_subject': str, 'meg_fmri_subject': str})
     if not {'ieeg_subject', 'meg_subject'} <= set(frame):
         raise ValueError(f'{path}: missing participant columns.')
     if frame[['ieeg_subject', 'meg_subject']].isna().any().any() or not len(frame):
@@ -367,15 +367,31 @@ def read_matched_pairs(path=MATCHED_PAIRS_CSV):
 
 def select_subject(ieeg_dem_csv, meg_dem_xlsx, ieeg_dir, meg_dir=MEG_DATA_DIR,
                    behavior_dir=BEHAVIOR_DIR, project_path=PROJECT_PATH,
-                   meg_sheet='Background questionnaire'):
+                   meg_sheet='Background questionnaire', require_fmri=False,
+                   fmri_dir=None, fmri_subject_map_csv=None, selection_audit_csv=None):
     """Return eligible iEEG/MEG tables and an explicit exclusion audit.
 
     Keep the first demographic row per normalized participant ID, even when
     later rows differ. Record ignored duplicates in the selection audit.
     iEEG demographics are already behaviorally screened. MEG requires >=.5 in
     each condition and >=24 total old/new trials (omissions remain in denominators).
+    With require_fmri=True, the corresponding FEAT directory must also contain
+    design.fsf, filtered_func_data.nii.gz and mask.nii.gz before any matching.
     """
     from vs0_utils_meg_behavior import meg_behavior_performance, meg_subject_key
+    if not isinstance(require_fmri, bool):
+        raise ValueError('require_fmri must be true or false.')
+    fmri_map = {}
+    if require_fmri:
+        if fmri_dir is None or not Path(fmri_dir).is_dir():
+            raise FileNotFoundError(f'fMRI eligibility root is unavailable: {fmri_dir}')
+        if fmri_subject_map_csv:
+            table = pd.read_csv(fmri_subject_map_csv, dtype=str)
+            if not {'meg_subject', 'fmri_subject'} <= set(table) or table.meg_subject.duplicated().any():
+                raise ValueError('fMRI map requires unique meg_subject and fmri_subject columns.')
+            if table[['meg_subject', 'fmri_subject']].isna().any().any() or table.fmri_subject.duplicated().any():
+                raise ValueError('fMRI subject mapping must be complete and one-to-one.')
+            fmri_map = dict(zip(table.meg_subject, table.fmri_subject))
     ieeg = pd.read_csv(ieeg_dem_csv, dtype={'subject': str})[['subject', 'age', 'sex']]
     meg = pd.read_excel(meg_dem_xlsx, sheet_name=meg_sheet)[['Subject', 'Age', 'Sex']].rename(
         columns={'Subject': 'subject', 'Age': 'age', 'Sex': 'sex'})
@@ -426,13 +442,44 @@ def select_subject(ieeg_dem_csv, meg_dem_xlsx, ieeg_dir, meg_dir=MEG_DATA_DIR,
                         row.update(perf)
                         if not bool(perf['eligible']): reasons.append('behavior_below_threshold_or_missing_condition')
                     row['subject'] = available.get(key, original)
+                    if require_fmri:
+                        import re
+                        recording = row['subject']
+                        if fmri_subject_map_csv:
+                            fmri_subject = fmri_map.get(recording)
+                        else:
+                            numeric = re.fullmatch(r'(?:SUBJ[_ -]?)?(\d+)', recording, flags=re.I)
+                            fmri_subject = f'{int(numeric[1]):04d}' if numeric else None
+                        if fmri_subject is None:
+                            reasons.append('missing_fmri_subject_mapping')
+                            row['fmri_subject'] = None
+                            row['fmri_available'] = False
+                        else:
+                            if Path(fmri_subject).name != fmri_subject or fmri_subject in ('.', '..'):
+                                raise ValueError('fMRI subject IDs must be folder names.')
+                            feat = Path(fmri_dir) / fmri_subject / f'{fmri_subject}.feat'
+                            missing = [name for name in ('design.fsf', 'filtered_func_data.nii.gz', 'mask.nii.gz')
+                                       if not (feat / name).is_file()]
+                            row.update(fmri_subject=fmri_subject, fmri_available=not missing,
+                                       fmri_feat=str(feat), fmri_missing_files=';'.join(missing))
+                            if missing:
+                                reasons.append('missing_fmri_data')
             audit.append(dict(modality=modality, subject=original, recording_subject=row['subject'],
-                              eligible=not reasons, reason=';'.join(reasons)))
+                              eligible=not reasons, reason=';'.join(reasons),
+                              **{name:row[name] for name in ('fmri_subject', 'fmri_available', 'fmri_feat', 'fmri_missing_files') if name in row}))
             if not reasons: kept.append(row)
-        if not kept: raise ValueError(f'No eligible {modality} participants; inspect input paths and eligibility.')
-        cohorts.append(pd.DataFrame(kept).sort_values('subject').reset_index(drop=True))
+        cohorts.append(pd.DataFrame(kept).sort_values('subject').reset_index(drop=True) if kept else pd.DataFrame())
+    if selection_audit_csv is not None:
+        destination = Path(selection_audit_csv)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(audit).to_csv(destination, index=False)
+    for modality, cohort in zip(('ieeg', 'meg'), cohorts):
+        if cohort.empty:
+            raise ValueError(f'No eligible {modality} participants; inspect the selection audit and input paths.')
     if len(cohorts[1]) < len(cohorts[0]):
-        raise ValueError('Insufficient distinct eligible MEG participants.')
+        raise ValueError(f'Insufficient distinct eligible MEG participants: {len(cohorts[1])} for '
+                         f'{len(cohorts[0])} iEEG participants after all eligibility criteria '
+                         f'(require_fmri={require_fmri}). Inspect selection_audit.csv; the iEEG cohort was not reduced.')
     return cohorts[0], cohorts[1], pd.DataFrame(audit)
 
 

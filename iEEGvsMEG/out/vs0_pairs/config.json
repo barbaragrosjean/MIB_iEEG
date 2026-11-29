@@ -5,6 +5,9 @@
   "pairings": "all",
   "parameters": {
     "n_random": 20,
+    "require_fmri": true,
+    "fmri_dir": "/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/fMRI",
+    "fmri_subject_map_csv": null,
     "seed": 42,
     "matching_weights": {
       "age_weight": 0.9,

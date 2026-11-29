@@ -366,12 +366,16 @@ def prepare_comparison(runs_dir, name, k):
     """Pair prepared snapshots and publish compact comparison arrays/tables."""
     root=Path(runs_dir);a=snapshot_path(root/'none',k);b=snapshot_path(root/name,k)
     ma,mb=_json(a/'manifest.json'),_json(b/'manifest.json')
-    for key in ('seed','repeats','meg_kind','split_unit','block_scaling','ridge','condition_mode'):
+    for key in ('seed','repeats','meg_kind','split_unit','block_scaling','ridge','condition_mode','cv_design'):
         if ma['options'].get(key)!=mb['options'].get(key):raise ValueError(f'Cannot pair runs: different {key}.')
-    ids=sorted(set(ma['iterations'])&set(mb['iterations']))
+    fixed = ma['options'].get('cv_design') == 'fixed'
+    if fixed and ma['iterations'] != [0]:
+        raise ValueError('Fixed CV requires exactly one observed evaluation (iteration 0).')
+    ids = sorted(mb['iterations']) if fixed else sorted(set(ma['iterations'])&set(mb['iterations']))
     if not ids:raise ValueError('No shared evaluated iteration IDs.')
     for i in ids:
-        if ma['audit_hashes'][str(i)]!=mb['audit_hashes'][str(i)]:raise ValueError(f'Cannot pair iteration {i}: trial assignments differ.')
+        observed_id = 0 if fixed else i
+        if ma['audit_hashes'][str(observed_id)]!=mb['audit_hashes'][str(i)]:raise ValueError(f'Cannot pair iteration {i}: trial assignments differ.')
     with np.load(a/'arrays.npz') as x,np.load(b/'arrays.npz') as y:
         if not np.array_equal(x['times'],y['times']) or not np.array_equal(x['conditions'],y['conditions']):
             raise ValueError('Cannot pair runs: time/condition axes differ.')
@@ -386,10 +390,13 @@ def prepare_comparison(runs_dir, name, k):
     out=folder/('snapshot_'+uuid.uuid4().hex);out.mkdir()
     moments={};pca_available=True;spectra_available=True
     for iteration in ids:
-        with np.load(a/f'iteration_{iteration:03d}.npz') as za,np.load(b/f'iteration_{iteration:03d}.npz') as zb:
+        observed_id = 0 if fixed else iteration
+        with np.load(a/f'iteration_{observed_id:03d}.npz') as za,np.load(b/f'iteration_{iteration:03d}.npz') as zb:
             for key in set(za.files)&set(zb.files):
                 if not (key.startswith('pca_') or key.startswith('spectrum_')):continue
                 for label,values in [('Unpermuted',za[key]),('Permuted',zb[key]),('Difference',zb[key]-za[key])]:
+                    if fixed and label == 'Unpermuted' and iteration != ids[0]:
+                        continue  # Never count copies of the observed fit as independent estimates.
                     if (label,key) not in moments:moments[label,key]=Moments()
                     moments[label,key].add(values)
             pca_available &= all(f'pca_{m}_signed' in za.files and f'pca_{m}_signed' in zb.files for m in ('ieeg','meg'))
@@ -400,18 +407,24 @@ def prepare_comparison(runs_dir, name, k):
     _atomic_npz(out/'arrays.npz',**arrays)
     metrics=[];components=[]
     for label,source in [('Unpermuted',a),('Permuted',b)]:
-        frame=pd.read_csv(source/'iteration_metrics.csv');metrics.append(frame[frame.iteration.isin(ids)].assign(run=label))
-        frame=pd.read_csv(source/'components.csv');frame=frame[frame.iteration.isin(ids)]
+        selected_ids = [0] if fixed and label == 'Unpermuted' else ids
+        frame=pd.read_csv(source/'iteration_metrics.csv');metrics.append(frame[frame.iteration.isin(selected_ids)].assign(run=label))
+        frame=pd.read_csv(source/'components.csv');frame=frame[frame.iteration.isin(selected_ids)]
         components.append(frame.groupby(['iteration','partition','component'])[['r','covariance']].mean().reset_index().assign(run=label))
     metrics=pd.concat(metrics,ignore_index=True);metrics.to_csv(out/'metrics.csv',index=False)
     pd.concat(components,ignore_index=True).to_csv(out/'components.csv',index=False)
     first=metrics.query("run == 'Unpermuted'").set_index(['iteration','partition'])
     second=metrics.query("run == 'Permuted'").set_index(['iteration','partition'])
+    if fixed:
+        first = first.droplevel('iteration').reindex(second.index.get_level_values('partition'))
+        first.index = second.index
     difference=(second[METRIC_NAMES]-first[METRIC_NAMES]).reset_index();difference.to_csv(out/'differences.csv',index=False)
     difference.melt(id_vars=['iteration','partition'],var_name='metric',value_name='delta').groupby(
         ['partition','metric']).delta.agg(['count','mean','std','median','min','max']).reset_index().to_csv(out/'delta_summary.csv',index=False)
     _atomic_json(out/'manifest.json',dict(signature=signature,source_signatures=[ma['signature'],mb['signature']],
-        iterations=ids,n_components=k,permutation=name,pca_available=pca_available,spectra_available=spectra_available))
+        iterations=ids,observed_iterations=[0] if fixed else ids,
+        comparison_design='fixed_cv' if fixed else 'matched_iterations',
+        n_components=k,permutation=name,pca_available=pca_available,spectra_available=spectra_available))
     _atomic_json(folder/'CURRENT.json',dict(snapshot=out.name))
 
 

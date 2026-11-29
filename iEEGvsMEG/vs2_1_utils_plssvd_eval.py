@@ -35,6 +35,8 @@ class ValidationOptions:
     block_scaling: str = 'none'
     ridge: float = 1e-3         # fixed, relative to training score covariance
     max_gram_gib: float = 2.
+    cv_design: str = 'repeated'  # Legacy repeated CV, or fixed CV with separate null draws.
+    n_permutations: int = 100
 
 
 @dataclass
@@ -955,7 +957,9 @@ def _checked_options(options):
         raise ValueError('Unknown perm or perm_type.')
     if (perm is None) != (kind is None):
         raise ValueError('Set both perm and perm_type, or leave both as none.')
-    for name, minimum in [('n_iterations', 1), ('repeats', 2), ('n_components', 1)]:
+    if options.cv_design not in ('repeated', 'fixed'):
+        raise ValueError('cv_design must be repeated or fixed.')
+    for name, minimum in [('n_iterations', 1), ('n_permutations', 1), ('repeats', 2), ('n_components', 1)]:
         value = getattr(options, name)
         if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < minimum:
             raise ValueError(f'{name} must be an integer >= {minimum}.')
@@ -1041,7 +1045,10 @@ def validation_run_name(perm=None, perm_type=None):
 
 
 def fit_plssvd(trials, meg_kind, options=None, output_dir='out/plssvd_eval_kfold', scratch_dir=None, resume=False):
-    """Fit maximum-rank models across shuffled K-fold iterations; no evaluation.
+    """Fit maximum-rank models on fixed or repeatedly shuffled trial folds.
+
+    Fixed CV fits the observed model once and each null draw on the same folds.
+    Repeated CV preserves the legacy changing-partition design.
 
     Save weights/preprocessing, scores, compact sufficient statistics, and split
     audits. Call load_plssvd_results(..., n_components=k) later to evaluate any
@@ -1049,6 +1056,9 @@ def fit_plssvd(trials, meg_kind, options=None, output_dir='out/plssvd_eval_kfold
     iterations are available even if a later iteration is interrupted.
     """
     options = _checked_options(options or ValidationOptions())
+    if options.cv_design == 'fixed':
+        # One observed CV evaluation; B null draws reuse precisely the same folds.
+        options = replace(options, n_iterations=options.n_permutations if options.perm else 1)
     out = Path(output_dir)
     settings = dict(options.__dict__, schema_version=6, meg_kind=meg_kind,
                     condition_mode='average', iteration_layout='iteration_000/model_000.npz')
@@ -1065,8 +1075,10 @@ def fit_plssvd(trials, meg_kind, options=None, output_dir='out/plssvd_eval_kfold
     matching_seed = int(np.random.default_rng(matching_seq).integers(2**31-1))
     split_seeds = split_seq.spawn(options.n_iterations)
     permutation_seeds = perm_seq.spawn(options.n_iterations)
+    fixed_split_seed = int(np.random.default_rng(split_seeds[0]).integers(2**31-1))
     for iteration in range(options.n_iterations):
-        seed = int(np.random.default_rng(split_seeds[iteration]).integers(2**31-1))
+        seed = (fixed_split_seed if options.cv_design == 'fixed' else
+                int(np.random.default_rng(split_seeds[iteration]).integers(2**31-1)))
         perm_seed = int(np.random.default_rng(permutation_seeds[iteration]).integers(2**31-1))
         child=out/f'iteration_{iteration:03d}'
         if resume and (child/'COMPLETE.json').exists():

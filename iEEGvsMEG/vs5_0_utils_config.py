@@ -84,6 +84,10 @@ def subject_correspondence(pairs, mapping_csv=None):
             if meg not in mapping:
                 raise ValueError(f'No fMRI mapping for {meg}.')
             fmri = mapping[meg]
+        elif 'meg_fmri_subject' in pairs.columns:
+            if pd.isna(row.meg_fmri_subject):
+                raise ValueError(f'{meg}: incomplete fMRI identity in saved pairing.')
+            fmri = str(row.meg_fmri_subject)
         else:
             match = re.fullmatch(r'(?:SUBJ[_ -]?)?(\d+)', meg, flags=re.I)
             if match is None:

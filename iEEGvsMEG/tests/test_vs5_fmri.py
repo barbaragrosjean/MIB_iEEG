@@ -15,7 +15,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import vs5_0_run_fmri as runner
-from vs5_0_utils_config import subject_correspondence, read_config, verify_manifest
+from vs5_0_utils_config import (subject_correspondence, read_config, verify_manifest,
+                              check_fmri_inputs, require_fmri_inputs)
 from vs5_0_utils_fmri import read_timing, fir_design, prepare_subject
 from vs5_1_utils_analysis import construct_fmri, hrf_transform, write_activity
 
@@ -177,6 +178,15 @@ class FmriWorkflowTests(unittest.TestCase):
         self.out = self.base / 'out'
         self.raw = self.base / 'raw'
         self.raw.mkdir()
+        self.fmri = self.base / 'fmri'
+        for subject in ('0002', '0004'):
+            feat = self.fmri / subject / f'{subject}.feat'
+            for filename in ('design.fsf', 'filtered_func_data.nii.gz', 'mask.nii.gz',
+                             'example_func.nii.gz', 'reg/standard.nii.gz',
+                             'reg/example_func2standard.mat', 'mc/motion.par'):
+                file = feat / filename
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text('preflight fixture; preparation is mocked')
         self.rng = np.random.default_rng(2)
         times = np.arange(50) / 25 - .2
         self.bold_times = np.arange(0, 21, 1.4)
@@ -215,6 +225,7 @@ class FmriWorkflowTests(unittest.TestCase):
                 p['atlas'] = dict(name='fixture', maps=str(self.raw/'atlas.nii.gz'), labels=str(self.raw/'atlas.csv'))
                 p['fmri']['cache_dir'] = str(self.out / 'shared')
                 p['fmri']['reference'] = str(self.raw/'atlas.nii.gz')
+                p['fmri']['root'] = str(self.fmri)
             if analysis == 'vs5_fMRI_activity':
                 p.update(reference_chunk=2, target_chunk=3)
             p['n_components'] = 5
@@ -272,6 +283,30 @@ class FmriWorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'subject failure'):
                 runner.run(self.out/'vs5_fMRI_construct/config.json', 'match')
         self.assertFalse((self.out/'vs5_fMRI_construct/match').exists())
+
+    def test_preflight_reports_missing_cohort_before_preparation(self):
+        path = self.out/'vs0_pairs/match_pairing_dem.csv'
+        pairs = pd.read_csv(path, dtype=str)
+        pairs.loc[0, 'meg_subject'] = 'SUBJ_0056'
+        pairs.to_csv(path, index=False)
+        cfg = read_config(self.out/'vs5_fMRI_construct/config.json')
+        _, report, _, available = check_fmri_inputs(cfg, 'match')
+        self.assertEqual(available, ['0002', '0004'])
+        self.assertEqual(report.loc[~report.available, 'fmri_subject'].tolist(), ['0056'])
+        with self.assertRaisesRegex(FileNotFoundError, 'SUBJ_0056 -> 0056'):
+            require_fmri_inputs(cfg, 'match')
+        with patch('vs5_0_utils_fmri.prepare_subject') as prepare:
+            with self.assertRaisesRegex(FileNotFoundError, 'No participant was skipped or replaced'):
+                runner.run(self.out/'vs5_fMRI_construct/config.json', 'match')
+            prepare.assert_not_called()
+        self.assertFalse((self.out/'vs5_fMRI_construct/match').exists())
+
+    def test_check_inputs_mode_does_not_run_analyses(self):
+        import contextlib
+        import io
+        with patch.object(runner, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
+            runner.main(['--config', str(self.out/'vs5_fMRI_pca/config.json'), '--check-inputs'])
+        run.assert_not_called()
 
     def test_inline_figure_cells_execute_against_saved_results(self):
         import contextlib

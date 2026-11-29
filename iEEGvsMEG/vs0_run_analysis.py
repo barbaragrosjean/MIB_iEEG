@@ -97,6 +97,10 @@ def required_analyses(analysis):
 
 def plan(config_path, pairings=None):
     path=Path(config_path).resolve();cfg=read_config(path)
+    if cfg['analysis']=='vs0_pairs':
+        if pairings is not None:
+            raise ValueError('Pair creation always regenerates all 22 pairings; do not select --pairing.')
+        return [dict(analysis='vs0_pairs', pairing='all', output=str(path.parent), dependencies=[])]
     selected=pairings or cfg.get('pairings','all')
     selected=list(PAIRING_IDS) if selected=='all' or selected==['all'] else ([selected] if isinstance(selected,str) else selected)
     if len(selected)!=len(set(selected)) or not set(selected)<=set(PAIRING_IDS):raise ValueError('Invalid pairing selection')
@@ -147,6 +151,13 @@ def signature(out_root, analysis, pairing):
         raise ValueError('Pairing configuration changed; regenerate pairs explicitly.')
     for name,expected in pair_manifest['inputs'].items():
         if digest_file(name)!=expected:raise ValueError(f'Eligibility input changed: {name}; regenerate pairs.')
+    for record in pair_manifest.get('fmri_inputs', []):
+        source = Path(record['path'])
+        if not source.is_file():
+            raise ValueError(f'fMRI eligibility input disappeared: {source}; regenerate pairs.')
+        stat = source.stat()
+        if stat.st_size != record['size'] or stat.st_mtime_ns != record['mtime_ns']:
+            raise ValueError(f'fMRI eligibility input changed: {source}; regenerate pairs.')
     pairs={p.name:digest_file(p) for p in pairing_paths(pair_root,pairing)}
     if analysis=='vs1_stability':
         names=parameters(out_root,analysis).get('comparison_pairings',[name for name in PAIRING_IDS if name.startswith('random_')])
@@ -389,6 +400,10 @@ def main(argv=None):
     args=parser.parse_args(argv)
     jobs=plan(args.config,args.pairing)
     if args.dry_run:print(json.dumps(jobs,indent=2));return
+    if jobs[0]['analysis']=='vs0_pairs':
+        from vs0_run_create_pairs import create_pairs
+        print(create_pairs(args.config,recompute=args.recompute),flush=True)
+        return
     for job in jobs:
         print(f"Running {job['analysis']} / {job['pairing']}",flush=True)
         print(run_analysis(args.config,job['pairing'],recompute=args.recompute),flush=True)

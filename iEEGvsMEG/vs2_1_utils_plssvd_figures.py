@@ -123,7 +123,10 @@ def load_comparison(runs_dir, name, n_components):
         raise ValueError('Matched comparison is stale. Rerun plssvd_postprocess.py; cached fold evaluations will be reused.')
     with np.load(path/'arrays.npz') as z:arrays=dict(z)
     tables={n:pd.read_csv(path/(n+'.csv')) for n in ('metrics','components','differences','delta_summary')}
-    print(f'Prepared matched comparison: {len(meta["iterations"])} shared iterations.')
+    if meta.get('comparison_design') == 'fixed_cv':
+        print(f'Prepared fixed-CV comparison: one observed evaluation and {len(meta["iterations"])} null draws.')
+    else:
+        print(f'Prepared matched comparison: {len(meta["iterations"])} shared iterations.')
     return dict(folder=path,metadata=meta,arrays=arrays,**tables)
 
 
@@ -141,6 +144,7 @@ def plot_prepared_diagnostics(data):
                         summary[label,p,m,metric]=(data['arrays'][f'{label}_{key}_mean'],data['arrays'][f'{label}_{key}_std'])
     return plot_permutation_diagnostics(dict(components=wide.reset_index(),metrics=data['metrics'],
         differences=data['differences'],matched_iterations=meta['iterations'],n_components=meta['n_components'],
+        comparison_design=meta.get('comparison_design','matched_iterations'),
         permutation=meta['permutation'],full_spectra=meta['spectra_available'],spectrum_summaries=summary))
 
 
@@ -248,7 +252,8 @@ def plot_null_timecourses(runs_dir, n_components=3, perm='both', prepared_compon
             raise ValueError('Baseline and null time axes differ.')
         times=axis
         moments={m:Moments() for m in ('ieeg','meg')}
-        for iteration in ids:
+        selected_ids = comparison['metadata'].get('observed_iterations',ids) if name == 'none' else ids
+        for iteration in selected_ids:
             totals={}
             for fold in range(meta['options']['repeats']):
                 from vs2_1_utils_plssvd_eval import _saved_scores

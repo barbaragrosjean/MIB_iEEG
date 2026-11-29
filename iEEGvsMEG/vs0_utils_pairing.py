@@ -150,11 +150,11 @@ def saved_source_maps(subjects, owners, electrode_positions, meg_subjects, meg_p
     if not np.allclose(rows[['ieeg_x','ieeg_y','ieeg_z']],electrode_positions,atol=1e-6,rtol=0):
         raise ValueError('Saved electrode coordinates differ from recordings.')
     if 'random_source_index' not in rows:
-        raise ValueError('Electrode CSV lacks saved control indices. Regenerate vs0_pairs with --overwrite.')
+        raise ValueError('Electrode CSV lacks saved control indices. Regenerate vs0_pairs with --recompute.')
     coverage=None
     if need_coverage:
         if 'coverage_source_indices' not in rows:
-            raise ValueError('Electrode CSV lacks coverage indices. Regenerate vs0_pairs with --overwrite.')
+            raise ValueError('Electrode CSV lacks coverage indices. Regenerate vs0_pairs with --recompute.')
         coverage=[json.loads(v) for v in rows.coverage_source_indices]
     nearest=[]
     for subject,pos in zip(meg_subjects,meg_positions):

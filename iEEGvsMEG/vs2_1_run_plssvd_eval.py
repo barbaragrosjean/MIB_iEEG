@@ -74,6 +74,10 @@ def parse_args():
     parser.add_argument('--perm-type', choices=['time_cirular_shift','time_circular_shift',
                         'time_block','time_point','time_point_shared','space','phase','none'], default=None,
                         help='Surrogate transform; phase uses coherent Fourier phases within each modality.')
+    parser.add_argument('--cv-design', choices=['fixed', 'repeated'], default='fixed',
+                        help='Fixed folds with one observed evaluation and separate temporal null draws.')
+    parser.add_argument('--n-permutations', type=int, default=100,
+                        help='Null draws for fixed CV; the unpermuted run is fitted only once.')
     parser.add_argument('--block-seconds', type=float, default=0.36)
     parser.add_argument('--seed', type=int, default=2026)
     parser.add_argument('--max-components', '--n-components', dest='n_components', type=int, default=100,
@@ -100,6 +104,7 @@ def main():
     cache_dir = args.cache_dir or root / 'out' / 'trial_cache'
     output_dir = args.output_dir or root / 'out' / ('plssvd_eval_equal_var' if args.block_scaling == 'equal_variance' else 'plssvd_eval') / args.meg_kind / validation_run_name(args.perm, args.perm_type)
     options = ValidationOptions(repeats=args.repeats, n_components=args.n_components,
+                                cv_design=args.cv_design, n_permutations=args.n_permutations,
                                 n_iterations=args.n_iterations, perm=args.perm, perm_type=args.perm_type,
                                 block_seconds=args.block_seconds, seed=args.seed,
                                 split_unit=args.split_unit,

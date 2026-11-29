@@ -14,9 +14,9 @@ python -u iEEGvsMEG/vs0_run_create_pairs.py --config iEEGvsMEG/out/vs0_pairs/con
 
 This creates 44 CSV files: demographic and electrode/source tables for `match`, `order`, and `random_001` through `random_020`. iEEG participants remain fixed. Each pairing samples distinct MEG participants; participants may recur across different pairings. Demographic matching follows the notebook's greedy standardized-age/sex cost, with no instrument term. Equal-distance source ties are seeded and saved explicitly. Each electrode CSV also stores `coverage_source_indices` (a JSON dictionary of source indices for every MEG participant selected in that pairing) and `random_source_index` for the control. These are resolved only by pair creation; analyses never regenerate participant associations or nearest-source matches.
 
-MEG eligibility requires accuracy >=0.5 separately in old and new conditions, using actual condition-specific trial denominators, and >=24 trials across those conditions. Missing/invalid responses count as incorrect. Available behavioral Blocks 3–6 are combined within each condition. Missing age, sex, behavior, or required recording/metadata files excludes the participant. The iEEG demographic roster is already behaviorally screened. The selection audit records exclusions.
+MEG eligibility requires accuracy >=0.5 separately in old and new conditions, using actual condition-specific trial denominators, and >=24 trials across those conditions. The pairing config now also enables `require_fmri=true`: each eligible MEG participant must have corresponding `design.fsf`, `filtered_func_data.nii.gz`, and `mask.nii.gz` files under `fmri_dir/<ID>/<ID>.feat/`. This restriction is applied to the candidate pool before demographic matching, ordered selection, or any random sampling. Missing/incomplete fMRI is recorded as `missing_fmri_data` in `selection_audit.csv`. Numeric recording IDs map to four-digit fMRI IDs; verified nonstandard identities can use `fmri_subject_map_csv` (`meg_subject,fmri_subject`). Saved demographic pairings retain the fMRI identity as `meg_fmri_subject`, which vs5 reuses. The audit is saved even if fewer than the required number of candidates remain; the iEEG cohort is never automatically reduced. This is a basic availability criterion, not a replacement for vs5 timing, motion, and registration validation. Missing/invalid responses count as incorrect. Available behavioral Blocks 3–6 are combined within each condition. Missing age, sex, behavior, or required recording/metadata files excludes the participant. The iEEG demographic roster is already behaviorally screened. The selection audit records exclusions.
 
-Electrode CSVs generated before `coverage_source_indices` and `random_source_index` were added must be regenerated once with `--overwrite`; incomplete correspondence now raises an error instead of triggering rematching. Existing pairing files are protected; deliberate regeneration requires `--overwrite`. Regenerating pairings invalidates analyses referencing changed CSVs.
+Electrode CSVs generated before `coverage_source_indices` and `random_source_index` were added must be regenerated once with `--recompute`; incomplete correspondence now raises an error instead of triggering rematching. Existing pairing files are protected; deliberate regeneration requires `--recompute`. Previous pairing CSVs, manifest, and audit are copied to a timestamped `archive/` folder before regeneration. The same flag is used by all configuration-driven analyses, including pair creation through `vs0_run_analysis.py`. Regenerating pairings invalidates analyses referencing changed CSVs.
 
 ## 2. Review an analysis configuration and its run plan
 
@@ -110,6 +110,14 @@ python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_activity/c
 python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing match
 ```
 
+Before processing server recordings, check the complete selected cohort without opening image data:
+
+```bash
+python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --check-inputs
+```
+
+Add `--pairing all` to inspect all saved pairings. This reports the configured/resolved fMRI root, exact MEG–fMRI identities, all missing participant directories/basic FEAT inputs, and the numbered folders present. Construction also performs this check automatically before preparing its first participant. Missing data never trigger implicit exclusion or substitution. A subject map is for verified identity differences, not replacing one participant with another.
+
 PCA and activity jobs prepare their construction dependency automatically, then reuse compatible outputs. `--recompute` permits replacement of stale inputs/configurations and archives previous pairing outputs after a successful replacement. Interrupted jobs never publish a completed result. The joint command writes only an explicitly `not_implemented` placeholder, not a fitted model.
 
 `vs5_fMRI_construct` config controls the existing electrophysiological input paths, atlas, fMRI root/reference, FIR settings, and five configurations. The selected pairing CSVs determine exactly which iEEG and MEG participants are loaded. Numeric MEG identities such as `SUBJ_0002` map to fMRI directory `0002`; ambiguous IDs require an explicit `subject_map_csv` with `meg_subject,fmri_subject` columns. A missing or invalid selected fMRI participant stops preparation rather than silently changing the cohort. Existing vs0 participant/source mappings remain authoritative for MEG; new nearest-valid-voxel and seeded random fMRI mappings are saved explicitly.
@@ -134,3 +142,12 @@ out/vs5_fMRI_joint/<pairing>/       # joint_model.json; status not_implemented
 ```
 
 Use `vs5_fMRI_coverage_visualization.ipynb`, `vs5_fMRI_pca.ipynb`, `vs5_fMRI_activity.ipynb`, and the reserved `vs5_fMRI_joint.ipynb`. All figure code is inline in the notebooks. Notebooks read results without launching analyses or modifying configs. Paths using `{ROOT}`/`{OUT}` are expanded as in vs0; other relative input paths resolve against the config's directory.
+
+
+### Fixed-fold PLSSVD temporal nulls
+
+`out/vs2_plssvd_fit/config.json` now uses `cv_design: "fixed"`, five folds (`repeats: 5`), and `n_permutations: 100`. Each saved participant pairing gets one observed five-fold evaluation. Every temporal null draw refits all five folds using exactly the same trial assignments; only the temporal transform changes. The existing MEG-only, iEEG-only, and both-modality null variants are retained, with 100 draws **per variant**. Thus each pairing requires 5 observed fits plus 3 × 100 × 5 null fits, rather than 100 repeated observed partitions.
+
+The fit folders retain `none/iteration_000` and `<null>/iteration_000` through `iteration_099`. Metadata records the actual iteration counts, the CV design, and the requested null count. Comparison tables keep the single observed result once; they broadcast it only when calculating null-minus-observed differences. Full split audits must agree before comparison. Legacy repeated-CV output remains supported with `cv_design: "repeated"` and `n_iterations`. Resuming with changed design/options is rejected; old fit outputs require explicit recomputation, followed by evaluation, PCA, permutation comparison, and selection.
+
+Component selection uses `selection_rule: "fixed_null_quantile"`: retain the leading rank prefix whose observed held-out fold-mean signed covariance strictly exceeds the per-rank 95th null percentile, floored at zero. The displayed exceedance fraction is diagnostic, not the former repeated-split support rule. Selection is descriptive and has no multiple-comparison correction. The evaluation notebook retains match/order/random modes, distinguishes fold SD from pairing SD/SEM, and labels unavailable within-fold PCA SD for the sole observed fit.
