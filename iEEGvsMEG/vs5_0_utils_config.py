@@ -140,3 +140,60 @@ def write_manifest(folder, payload, status='complete'):
 
 def pairing_files(cfg, pairing):
     return pairing_paths(cfg['parameters']['pairing_dir'], pairing)
+
+
+def check_fmri_inputs(cfg, pairing):
+    """Inspect the complete selected cohort without opening recordings or changing it."""
+    import pandas as pd
+    from vs0_utils_load_and_config import read_matched_pairs
+    if cfg['analysis'] != 'vs5_fMRI_construct':
+        cfg = read_config(cfg['parameters']['construction_config'])
+    p = cfg['parameters']
+    pairs = read_matched_pairs(pairing_files(cfg, pairing)[0])
+    correspondence = subject_correspondence(pairs, p['fmri'].get('subject_map_csv'))
+    root = Path(p['fmri']['root'])
+    available = sorted(path.name for path in root.iterdir() if path.is_dir() and path.name.isdigit()) if root.is_dir() else []
+    rows = []
+    for row in correspondence.itertuples(index=False):
+        directory = root / row.fmri_subject
+        feat = directory / f'{row.fmri_subject}.feat'
+        missing = []
+        if not root.is_dir():
+            missing.append(f'fMRI root is unavailable: {root}')
+        elif not directory.is_dir():
+            missing.append(f'participant directory is absent: {directory}')
+        elif not feat.is_dir():
+            missing.append(f'FEAT directory is absent: {feat}')
+        else:
+            for filename in ('design.fsf', 'filtered_func_data.nii.gz', 'mask.nii.gz',
+                             'example_func.nii.gz', 'reg/standard.nii.gz'):
+                if not (feat / filename).is_file():
+                    missing.append(f'missing {feat / filename}')
+            if not any((feat / 'reg' / name).is_file() for name in
+                       ('example_func2standard.mat', 'example_func2standard_warp.nii.gz')):
+                missing.append(f'no functional-to-standard transform in {feat / "reg"}')
+            if len(list((feat / 'mc').glob('*.par'))) != 1:
+                missing.append(f'expected one motion parameter file in {feat / "mc"}')
+        rows.append(dict(ieeg_subject=row.ieeg_subject, meg_subject=row.meg_subject,
+                         fmri_subject=row.fmri_subject, available=not missing,
+                         issue='; '.join(missing)))
+    report = pd.DataFrame(rows)
+    return correspondence, report, root, available
+
+
+def require_fmri_inputs(cfg, pairing):
+    correspondence, report, root, available = check_fmri_inputs(cfg, pairing)
+    if not report.available.all():
+        failed = report.loc[~report.available]
+        detail = '\n'.join(f'  {r.meg_subject} -> {r.fmri_subject}: {r.issue}'
+                           for r in failed.itertuples(index=False))
+        raise FileNotFoundError(
+            f'fMRI inputs are incomplete for pairing {pairing}: '
+            f'{len(failed)}/{len(report)} selected participants unavailable.\n'
+            f'Configured/resolved fMRI root: {root}\n{detail}\n'
+            f'Numbered participant folders present: {", ".join(available) or "none"}.\n'
+            'Check the fMRI root and participant correspondence. If a recording is genuinely absent, '
+            'use a pairing whose MEG cohort has fMRI, or regenerate pairings with an explicitly '
+            'restricted MEG cohort. subject_map_csv is only for verified IDs of the SAME participant. '
+            'No participant was skipped or replaced. Use --check-inputs for a read-only cohort report.')
+    return correspondence

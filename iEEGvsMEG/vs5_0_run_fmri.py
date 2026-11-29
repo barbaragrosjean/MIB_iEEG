@@ -9,7 +9,8 @@ import shutil
 import tempfile
 
 from vs5_0_utils_config import (ROOT, read_config, select_pairings, pairing_files,
-    subject_correspondence, fingerprint, file_record, verify_manifest, write_manifest)
+    subject_correspondence, fingerprint, file_record, verify_manifest, write_manifest,
+    check_fmri_inputs, require_fmri_inputs)
 
 
 @contextmanager
@@ -73,6 +74,8 @@ def construct(cfg, pairing, folder, recompute):
     from vs5_0_utils_fmri import prepare_subject
     from vs5_1_utils_analysis import atlas_metadata, construct_fmri
     p = cfg['parameters']
+    # Validate the WHOLE cohort before the first expensive fMRI preparation.
+    require_fmri_inputs(cfg, pairing)
     inputs = []
     dem_file, elect_file = pairing_files(cfg, pairing)
     inputs += [file_record(path, content=True) for path in (dem_file, elect_file)]
@@ -233,9 +236,25 @@ def main(argv=None):
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--pairing', nargs='+')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--check-inputs', action='store_true',
+                        help='Report selected MEG–fMRI identities and missing files without running analyses.')
     parser.add_argument('--recompute', action='store_true')
     args = parser.parse_args(argv)
     jobs = plan(args.config, args.pairing)
+    if args.check_inputs:
+        cfg = read_config(args.config)
+        if cfg['analysis'] == 'vs5_fMRI_joint':
+            parser.error('The joint-model placeholder has no recording inputs to check.')
+        failed = False
+        for job in jobs:
+            _, report, root, available = check_fmri_inputs(cfg, job['pairing'])
+            print(f"Pairing: {job['pairing']}\nfMRI root: {root}\nRoot exists: {root.is_dir()}")
+            print(report.to_string(index=False))
+            print('Numbered participant folders present:', ', '.join(available) or 'none')
+            failed |= not bool(report.available.all())
+        if failed:
+            parser.exit(2, 'Missing fMRI inputs; no analyses were run and the cohort was not changed.\n')
+        return
     if args.dry_run:
         print(json.dumps(jobs, indent=2))
         return
