@@ -101,19 +101,19 @@ For vs1, use `vs1_coverage_visualization.ipynb` and select `MODE` (`match`, `ord
 
 ## vs5 fMRI extension
 
-The vs5 extension uses its own shared runner, preserving the existing vs0–vs4 computations. Edit the configs under `out/vs5_fMRI_*/config.json`. All stages enforce an equal-weight **mean of old and new**, never condition stacking. Select `pairings` as `match`, `order`, a specific random pairing, a list, or `all`; `--pairing` overrides that selection.
+The shared `vs0_run_analysis.py` runner accepts all vs0–vs5 configurations. It dispatches fMRI work to the vs5 implementation, preserving its preparation, provenance, and output structure. The direct `vs5_0_run_fmri.py` command remains compatible. Edit the configs under `out/vs5_fMRI_*/config.json`. All stages enforce an equal-weight **mean of old and new**, never condition stacking. Select `pairings` as `match`, `order`, a specific random pairing, a list, or `all`; `--pairing` overrides that selection.
 
 ```bash
-python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --dry-run
-python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing match
-python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing match
-python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing match
+python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --dry-run
+python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing match
+python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing match
+python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing match
 ```
 
 Before processing server recordings, check the complete selected cohort without opening image data:
 
 ```bash
-python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --check-inputs
+python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --check-inputs
 ```
 
 Add `--pairing all` to inspect all saved pairings. This reports the configured/resolved fMRI root, exact MEG–fMRI identities, all missing participant directories/basic FEAT inputs, and the numbered folders present. Construction also performs this check automatically before preparing its first participant. Missing data never trigger implicit exclusion or substitution. A subject map is for verified identity differences, not replacing one participant with another.

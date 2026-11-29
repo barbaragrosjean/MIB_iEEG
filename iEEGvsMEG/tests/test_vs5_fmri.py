@@ -251,14 +251,15 @@ class FmriWorkflowTests(unittest.TestCase):
                     voxel_index=np.arange(4), shape=np.array([5,2,2]), affine=np.diag([2.,2.,2.,1.])), dict(audit={'fixture':True}, inputs=[file_record(file)]), file
 
     def test_end_to_end_all_stages_and_stale_protection(self):
+        from vs0_run_analysis import run_analysis
         with patch('vs5_0_utils_fmri.prepare_subject', side_effect=self.prepared) as prepare:
-            pca = runner.run(self.out/'vs5_fMRI_pca/config.json', 'match')
+            pca = run_analysis(self.out/'vs5_fMRI_pca/config.json', 'match')
             self.assertEqual(prepare.call_count, 2)
             index = pd.read_csv(pca/'pca_index.csv')
             self.assertEqual(len(index), 17)  # iEEG × 2; MEG × 5 × 2; fMRI × 5.
             self.assertEqual(set(index.variant), {'native', 'hrf'})
             verify_manifest(pca)
-            activity = runner.run(self.out/'vs5_fMRI_activity/config.json', 'match')
+            activity = run_analysis(self.out/'vs5_fMRI_activity/config.json', 'match')
             for modality in ['ieeg', 'meg']:
                 blocks = pd.read_csv(activity/'full_average'/f'{modality}_fmri/blocks.csv')
                 self.assertEqual(blocks.n_pairs.sum(), (4 if modality=='ieeg' else 3)*4)

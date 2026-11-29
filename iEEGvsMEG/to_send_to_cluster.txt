@@ -1,25 +1,50 @@
 # workflow
-# vs0
+# Run from the repository root with the Python environment and FSL loaded.
+# Each line submits a separate job. Wait for prerequisite jobs to finish before submitting dependent analyses.
+# All 22 pairings are selected explicitly. --recompute archives/replaces previous results.
+
+# vs0: regenerate the fMRI-eligible pairings first
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_create_pairs.py --config iEEGvsMEG/out/vs0_pairs/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 # vs1:
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_construct/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_manipulation/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_channels/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_channel_space/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_pca/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_roi_shell_maps/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_stability/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_construct/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+# After construction finishes: prepare/reuse the individual-trial cache required by vs2, vs3, and vs4.
+submit_to_cluster -n 2 -q long.q "python -u -c 'import sys; sys.path.insert(0, \"iEEGvsMEG\"); from vs0_run_analysis import ensure_trial_cache; ensure_trial_cache(\"iEEGvsMEG/out\")' " --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_manipulation/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_channels/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_pca/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_stability/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_channel_space/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_roi_shell_maps/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 # vs2:
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_cov_models/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_fit/config.json" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_cov_models/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_fit/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_evaluation/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_pca/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_permutation/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_selection/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 # vs3:
-
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_subspace/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_weight_stability/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_weights/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_pairing_weights/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_spatial_profiles/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_weight_clustering/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_pairing_clustering/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_cross_modal_profiles/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_gradients/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_radius_search/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_percent_search/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_gradient_comparison/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 # vs4:
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs4_1_run_decoding.py --config iEEGvsMEG/out/vs4_decoding/config.json" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs4_decoding/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 # vs5:
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --recompute"  --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+# Reserved three-modality model: this writes only a not_implemented placeholder.
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges

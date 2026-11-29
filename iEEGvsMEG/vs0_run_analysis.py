@@ -15,6 +15,7 @@ import shutil
 import sys
 
 from vs0_utils_pairing import PAIRING_IDS, pairing_paths, pairing_context, digest_file
+from vs5_0_utils_config import ANALYSES as FMRI_ANALYSES
 
 ROOT = Path(__file__).resolve().parent
 COVERAGE = {'vs1_manipulation':'manipulations', 'vs1_channels':'channels',
@@ -29,7 +30,8 @@ ANALYSES = ('vs1_construct', *COVERAGE, 'vs1_channel_space', 'vs1_roi_shell_maps
     'vs2_plssvd_permutation','vs2_plssvd_selection','vs3_subspace','vs3_weight_stability',
     'vs3_weights','vs3_pairing_weights','vs3_spatial_profiles','vs3_weight_clustering',
     'vs3_pairing_clustering','vs3_cross_modal_profiles','vs3_gradients',
-    'vs3_radius_search','vs3_percent_search','vs3_gradient_comparison','vs4_decoding')
+    'vs3_radius_search','vs3_percent_search','vs3_gradient_comparison','vs4_decoding',
+    *FMRI_ANALYSES)
 
 
 def read_config(path):
@@ -42,6 +44,9 @@ def read_config(path):
     config=expand(json.loads(path.read_text()))
     if config.get('analysis') not in (*ANALYSES,'vs0_pairs'):raise ValueError(f'{path}: unknown analysis')
     if config.get('schema_version') != 1:raise ValueError(f'{path}: unsupported config schema')
+    if config['analysis'] in FMRI_ANALYSES:
+        from vs5_0_utils_config import read_config as read_fmri_config
+        return read_fmri_config(path)
     return config
 
 
@@ -82,6 +87,8 @@ def specificity_config(out_root, pairing):
 
 
 def required_analyses(analysis):
+    if analysis in FMRI_ANALYSES:
+        return [] if analysis in ('vs5_fMRI_construct','vs5_fMRI_joint') else ['vs5_fMRI_construct']
     if analysis in ('vs1_construct','vs4_decoding'):return []
     if analysis in (*COVERAGE,'vs1_channel_space','vs2_cov_models','vs2_plssvd_fit','vs3_subspace','vs3_weight_stability','vs3_weights'):
         return ['vs1_construct']
@@ -97,6 +104,9 @@ def required_analyses(analysis):
 
 def plan(config_path, pairings=None):
     path=Path(config_path).resolve();cfg=read_config(path)
+    if cfg['analysis'] in FMRI_ANALYSES:
+        from vs5_0_run_fmri import plan as fmri_plan
+        return fmri_plan(path, pairings)
     if cfg['analysis']=='vs0_pairs':
         if pairings is not None:
             raise ValueError('Pair creation always regenerates all 22 pairings; do not select --pairing.')
@@ -397,7 +407,15 @@ def main(argv=None):
     parser.add_argument('--pairing',nargs='+',default=None)
     parser.add_argument('--recompute',action='store_true')
     parser.add_argument('--dry-run',action='store_true')
+    parser.add_argument('--check-inputs',action='store_true',help='Check fMRI participant inputs without running analyses.')
     args=parser.parse_args(argv)
+    if args.check_inputs:
+        if read_config(args.config)['analysis'] not in FMRI_ANALYSES:
+            parser.error('--check-inputs is supported for fMRI analyses only.')
+        from vs5_0_run_fmri import main as fmri_main
+        forwarded=['--config',str(args.config),'--check-inputs']
+        if args.pairing is not None:forwarded += ['--pairing',*args.pairing]
+        return fmri_main(forwarded)
     jobs=plan(args.config,args.pairing)
     if args.dry_run:print(json.dumps(jobs,indent=2));return
     if jobs[0]['analysis']=='vs0_pairs':
@@ -460,6 +478,11 @@ def file_lock(path):
 def run_analysis(config_path,pairing,*,recompute=False):
     path=Path(config_path).resolve()
     if pairing not in PAIRING_IDS:raise ValueError('Unknown pairing')
+    if read_config(path)['analysis'] in FMRI_ANALYSES:
+        # The fMRI implementation owns its manifests, dependency preparation,
+        # and lock. Dispatch before acquiring the same lock here.
+        from vs5_0_run_fmri import run as run_fmri
+        return run_fmri(path,pairing,recompute=recompute)
     with file_lock(path.parent/f'.{pairing}.lock'):
         return _run_analysis(path,pairing,recompute=recompute)
 

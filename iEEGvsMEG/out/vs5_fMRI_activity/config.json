@@ -1,5 +1,5 @@
 {
-  "command": "python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json",
+  "command": "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json",
   "schema_version": 1,
   "analysis": "vs5_fMRI_activity",
   "pairings": "match",

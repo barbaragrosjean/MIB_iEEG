@@ -8,7 +8,7 @@
 
 submit_to_cluster -n 2 -q long.q "cd /users/barbara/Desktop/MIB_iEEG && \
   python -u iEEGvsMEG/vs0_run_create_pairs.py --config iEEGvsMEG/out/vs0_pairs/config.json --recompute && \
-  python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --pairing all --check-inputs && \
+  python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --pairing all --check-inputs && \
   python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_construct/config.json --pairing all --recompute && \
   python -u -c 'import sys; sys.path.insert(0, \"iEEGvsMEG\"); from vs0_run_analysis import ensure_trial_cache; ensure_trial_cache(\"iEEGvsMEG/out\")' && \
   python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_manipulation/config.json --pairing all --recompute && \
@@ -36,7 +36,7 @@ submit_to_cluster -n 2 -q long.q "cd /users/barbara/Desktop/MIB_iEEG && \
   python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_percent_search/config.json --pairing all --recompute && \
   python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs3_gradient_comparison/config.json --pairing all --recompute && \
   python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs4_decoding/config.json --pairing all --recompute && \
-  python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --pairing all --recompute && \
-  python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing all --recompute && \
-  python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing all --recompute && \
-  python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+  python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --pairing all --recompute && \
+  python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing all --recompute && \
+  python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing all --recompute && \
+  python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges

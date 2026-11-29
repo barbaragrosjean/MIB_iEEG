@@ -42,6 +42,29 @@ class RecomputeCliTests(unittest.TestCase):
                 fmri.main(['--config','config.json','--recompute'])
                 run.assert_called_once_with(Path('config.json'),'match',True)
 
+    def test_shared_runner_dispatches_all_fmri_stages_without_double_locking(self):
+        for analysis in FMRI_ANALYSES:
+            config=ROOT/'out'/analysis/'config.json'
+            with (self.subTest(analysis=analysis),patch.object(fmri,'run',return_value=Path('result')) as run,
+                  patch.object(workflow,'file_lock') as legacy_lock,
+                  patch.object(workflow,'_run_analysis') as legacy_run):
+                result=workflow.run_analysis(config,'random_001',recompute=True)
+                self.assertEqual(result,Path('result'))
+                run.assert_called_once_with(config.resolve(),'random_001',recompute=True)
+                legacy_lock.assert_not_called()
+                legacy_run.assert_not_called()
+
+    def test_shared_fmri_plans_and_input_check(self):
+        for analysis in FMRI_ANALYSES:
+            config=ROOT/'out'/analysis/'config.json'
+            jobs=workflow.plan(config,['match','random_001'])
+            self.assertEqual([job['pairing'] for job in jobs],['match','random_001'])
+            self.assertEqual(jobs[0]['analysis'],analysis)
+        config=ROOT/'out/vs5_fMRI_construct/config.json'
+        with patch.object(fmri,'main') as check:
+            workflow.main(['--config',str(config),'--pairing','match','random_001','--check-inputs'])
+            check.assert_called_once_with(['--config',str(config),'--check-inputs','--pairing','match','random_001'])
+
     def test_pair_dry_run_does_not_regenerate_or_write(self):
         with tempfile.TemporaryDirectory() as temp:
             config=Path(temp)/'config.json'
