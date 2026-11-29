@@ -1,0 +1,17 @@
+{
+  "command": "python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json",
+  "schema_version": 1,
+  "analysis": "vs5_fMRI_joint",
+  "pairings": "match",
+  "parameters": {
+    "condition_mode": "average",
+    "configurations": [
+      "full_average",
+      "full_concatenated",
+      "coverage_average",
+      "paired_coverage",
+      "random_control"
+    ],
+    "pairing_dir": "{OUT}/vs0_pairs"
+  }
+}

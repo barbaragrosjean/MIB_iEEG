@@ -98,3 +98,39 @@ For vs1, use `vs1_coverage_visualization.ipynb` and select `MODE` (`match`, `ord
 ## Validation
 
 `tests/test_pairing_workflow.py` uses synthetic recordings and local atlas-label stubs. It exercises all analysis types, nearest-source ties, unequal behavioral denominators, explicit participant/source correspondence, analysis execution with nearest-source matching disabled, saved-association stability comparisons, PLSSVD output routing, and actual PCA runs for all 22 pairings. Full cluster validation still requires the real inputs. Packages include NumPy, pandas, SciPy, scikit-learn, Matplotlib, nilearn, nibabel, openpyxl, and mat73 for MATLAB v7.3 files.
+
+## vs5 fMRI extension
+
+The vs5 extension uses its own shared runner, preserving the existing vs0–vs4 computations. Edit the configs under `out/vs5_fMRI_*/config.json`. All stages enforce an equal-weight **mean of old and new**, never condition stacking. Select `pairings` as `match`, `order`, a specific random pairing, a list, or `all`; `--pairing` overrides that selection.
+
+```bash
+python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --dry-run
+python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing match
+python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing match
+python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing match
+```
+
+PCA and activity jobs prepare their construction dependency automatically, then reuse compatible outputs. `--recompute` permits replacement of stale inputs/configurations and archives previous pairing outputs after a successful replacement. Interrupted jobs never publish a completed result. The joint command writes only an explicitly `not_implemented` placeholder, not a fitted model.
+
+`vs5_fMRI_construct` config controls the existing electrophysiological input paths, atlas, fMRI root/reference, FIR settings, and five configurations. The selected pairing CSVs determine exactly which iEEG and MEG participants are loaded. Numeric MEG identities such as `SUBJ_0002` map to fMRI directory `0002`; ambiguous IDs require an explicit `subject_map_csv` with `meg_subject,fmri_subject` columns. A missing or invalid selected fMRI participant stops preparation rather than silently changing the cohort. Existing vs0 participant/source mappings remain authoritative for MEG; new nearest-valid-voxel and seeded random fMRI mappings are saved explicitly.
+
+Subject-level fMRI preparation reproduces the inspection notebook's onset FIR regression, jointly fitted with motion parameters, their derivatives, and an intercept. Regressors receive the high-pass filter found in the preprocessing logs. Named condition timing files recover missing FSF titles; zero-amplitude rows are ignored and non-unit active amplitudes are rejected. Preprocessing history, motion, event counts, model conditioning, and the actual registration transform are recorded. Profiles are transformed using the saved functional-to-standard transform; this does not replace visual registration QA. The reference must match FEAT's standard grid. No additional spatial smoothing or voxel z-scoring is applied.
+
+The five fMRI constructions are `full_average` (intersection mask), `full_concatenated` (each participant's own valid mask), `coverage_average` (nearest voxel per electrode in every selected participant, then average), `paired_coverage` (voxel from the associated participant), and `random_control` (seeded random valid voxel from the associated participant, preserving repeated draws). The native mean profiles, feature identities, original condition counts, and anatomical correspondence tables are saved. Optional block scaling follows the existing vs1 whole-constructed-dataset normalization and is applied at PCA fitting, not separately before participant averaging. Atlas metadata retain both original project labels, when present, and the common atlas labels. Default AAL-SPM12 requires a cached atlas or network access; local `maps` and an `index,label` CSV can be supplied instead.
+
+`vs5_fMRI_pca` fits separate native PCAs for fMRI, MEG, and iEEG, plus separate PCAs of HRF-convolved MEG/iEEG profiles. It saves scores, weights, original variance ranks, complete-spectrum effective dimensionality, and the native observation times. Quantitative cross-modality component correlations and subspace comparisons are intentionally deferred. The HRF fits are refitted PCAs, not matched native component ranks. The plotting notebooks show the first five supported components and do not define plotting functions.
+
+`vs5_fMRI_activity` calculates every iEEG–fMRI and MEG–fMRI feature pair in each requested configuration. The default is `full_average`; changing to `full_concatenated` retains participant-specific voxels and sources and can greatly increase output size. There is no distance cutoff. Compressed blocks store `reference_index`, `target_index`, `correlation` and `distance_mm`. Both endpoint identities, MNI-mm coordinates, and atlas indices/labels are stored in normalized feature CSVs; joining the IDs recovers each pair's anatomy. Reference and target indices are row positions in those CSVs. Target mean-condition profiles are stored in the construction outputs, and convolved reference profiles are saved with the activity outputs. The notebook streams blocks, uses adjustable distance bins, averages targets within reference features, then features within participants and participants equally. It also plots reference-atlas-region curves. Target pooling is voxel weighted within each reference/distance bin; no SEM or inferential test is computed over correlated voxels or lag samples.
+
+The HRF config defaults to a gamma response with mean delay 6 s and standard deviation 3 s, following the inspected FEAT design. Alternative `spm` double-gamma and `signed_evoked`, `absolute_evoked`, or `squared_evoked` representations are available. Convolution uses the observed post-onset electrophysiological epoch and assumes zero contribution outside it. **Signed ERP convolution is an evoked-response shape proxy, not an estimate of band-power coupling.** Squaring/rectifying a trial-averaged ERP does not recover average trial power. Short epochs followed by hemodynamic smoothing can yield high correlations driven mainly by the assumed HRF; these descriptive correlations do not demonstrate shared generators or simultaneous neurovascular coupling.
+
+Results are separate by analysis and pairing:
+
+```text
+out/vs5_fMRI_construct/<pairing>/   # mean profiles, feature tables, mappings, audit
+out/vs5_fMRI_pca/<pairing>/         # native/, hrf/, pca_index.csv
+out/vs5_fMRI_activity/<pairing>/    # <configuration>/<reference>_fmri/blocks.csv and pairs_*.npz
+out/vs5_fMRI_joint/<pairing>/       # joint_model.json; status not_implemented
+```
+
+Use `vs5_fMRI_coverage_visualization.ipynb`, `vs5_fMRI_pca.ipynb`, `vs5_fMRI_activity.ipynb`, and the reserved `vs5_fMRI_joint.ipynb`. All figure code is inline in the notebooks. Notebooks read results without launching analyses or modifying configs. Paths using `{ROOT}`/`{OUT}` are expanded as in vs0; other relative input paths resolve against the config's directory.
