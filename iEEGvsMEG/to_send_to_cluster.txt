@@ -1,5 +1,6 @@
 # workflow
-python -u iEEGvsMEG/vs0_run_create_pairs.py --config iEEGvsMEG/out/vs0_pairs/config.json
+# vs0
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_create_pairs.py --config iEEGvsMEG/out/vs0_pairs/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 # vs1:
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_construct/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
@@ -14,14 +15,11 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --conf
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_cov_models/config.json --recompute" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_fit/config.json" --project MINDLAB2021_MEG-TempSeqAges
 
+# vs3:
+
+
 # vs4:
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs4_1_run_decoding.py --config iEEGvsMEG/out/vs4_decoding/config.json" --project MINDLAB2021_MEG-TempSeqAges
-# See PAIRING_WORKFLOW.md for output layout and recomputation.
 
-# vs4: edit out/vs4_decoding/config.json (pairings: match, order, random_001 ... random_020, or all).
-# Run these commands from the repository root. Configure method/model/component in the JSON.
-python -u iEEGvsMEG/vs4_1_run_decoding.py --config iEEGvsMEG/out/vs4_decoding/config.json --dry-run
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs4_1_run_decoding.py --config iEEGvsMEG/out/vs4_decoding/config.json" --project MINDLAB2021_MEG-TempSeqAges
-
-submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_cov_models/config.json"  --project MINDLAB2021_MEG-TempSeqAges
-
+# vs5:
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_0_run_fmri.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --recompute"  --project MINDLAB2021_MEG-TempSeqAges
