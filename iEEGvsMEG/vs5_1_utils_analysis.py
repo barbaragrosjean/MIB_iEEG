@@ -44,12 +44,13 @@ def atlas_metadata(metadata, atlas):
     return metadata
 
 
-def construct_fmri(records, correspondence, electrodes, kinds, seed=2026):
+def construct_fmri(records, correspondence, electrodes, kinds, seed=2026, conditions=False):
     """Adapt the five MEG coverage constructions to valid MNI fMRI voxels.
 
     Full average uses the intersection mask; full concatenation keeps each
     participant's mask. Coverage averages sample nearest valid voxel separately
-    in every selected participant. Controls preserve repeated draws.
+    in every selected participant. Controls preserve repeated draws. With
+    conditions=True, retain OLD/NEW on the leading axis with identical mappings.
     """
     from vs5_0_utils_config import SETUPS
     if not kinds or not set(kinds) <= set(SETUPS):
@@ -57,6 +58,9 @@ def construct_fmri(records, correspondence, electrodes, kinds, seed=2026):
     selected = correspondence.fmri_subject.tolist()
     if set(records) != set(selected):
         raise ValueError('fMRI participants must exactly match selected MEG participants.')
+    profiles = {s: records[s]['condition_profiles' if conditions else 'profiles'] for s in selected}
+    if conditions and any(list(records[s]['condition_labels']) != ['old', 'new'] for s in selected):
+        raise ValueError('Expected OLD, NEW condition order for every fMRI participant.')
     owners = electrodes.subject.astype(str).to_numpy()
     xyz = electrodes[['x', 'y', 'z']].to_numpy(float)
     mapping = dict(zip(correspondence.ieeg_subject, correspondence.fmri_subject))
@@ -87,7 +91,7 @@ def construct_fmri(records, correspondence, electrodes, kinds, seed=2026):
                               random_voxel_index=int(r['voxel_index'][control[subject][row]])))
     result = {}
     if 'full_concatenated' in kinds:
-        result['full_concatenated'] = ([records[s]['profiles'] for s in selected],
+        result['full_concatenated'] = ([profiles[s] for s in selected],
                                       pd.concat([metadata[s] for s in selected], ignore_index=True))
     if 'full_average' in kinds:
         common = records[selected[0]]['voxel_index']
@@ -95,18 +99,18 @@ def construct_fmri(records, correspondence, electrodes, kinds, seed=2026):
             common = np.intersect1d(common, records[subject]['voxel_index'])
         if not len(common):
             raise ValueError('Selected participants have no common brain-mask voxels.')
-        mean = np.zeros((len(common), len(times)), dtype=float)
+        mean = np.zeros(profiles[selected[0]].shape[:-2] + (len(common), len(times)), dtype=float)
         for subject in selected:
             rows = pd.Index(records[subject]['voxel_index']).get_indexer(common)
             if (rows < 0).any():
                 raise ValueError('Invalid common voxel correspondence.')
-            mean += records[subject]['profiles'][rows] / len(selected)
+            mean += profiles[subject][..., rows, :] / len(selected)
         rows = pd.Index(records[selected[0]]['voxel_index']).get_indexer(common)
         meta = metadata[selected[0]].iloc[rows].copy().reset_index(drop=True)
         meta['fmri_subject'] = 'participant_average'
         result['full_average'] = ([mean], meta)
     if 'coverage_average' in kinds:
-        mean = sum(records[s]['profiles'][nearest[s]] / len(selected) for s in selected)
+        mean = sum(profiles[s][..., nearest[s], :] / len(selected) for s in selected)
         coords = sum(records[s]['coordinates'][nearest[s]] / len(selected) for s in selected)
         meta = pd.DataFrame(coords, columns=['x', 'y', 'z'])
         meta['fmri_subject'] = 'participant_average'
@@ -116,14 +120,14 @@ def construct_fmri(records, correspondence, electrodes, kinds, seed=2026):
     for kind in ('paired_coverage', 'random_control'):
         if kind not in kinds:
             continue
-        values = np.empty((len(owners), len(times)))
+        values = np.empty(profiles[selected[0]].shape[:-2] + (len(owners), len(times)))
         frames = []
         lookup = nearest if kind == 'paired_coverage' else control
         for subject in dict.fromkeys(owners):
             rows = np.flatnonzero(owners == subject)
             fmri = mapping[subject]
             indices = lookup[fmri][rows]
-            values[rows] = records[fmri]['profiles'][indices]
+            values[..., rows, :] = profiles[fmri][..., indices, :]
             meta = metadata[fmri].iloc[indices].copy()
             meta['electrode_index'] = rows
             meta['ieeg_subject'] = subject
@@ -189,13 +193,37 @@ def hrf_transform(values, times, output_times, params):
     return out
 
 
-def save_pca(folder, name, arrays, metadata, times, params):
+def save_pca(folder, name, arrays, metadata, times, params, condition_arrays=None):
+    """Fit the condition mean and optionally project OLD/NEW in its shared basis."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     dataset = as_dataset(name, arrays, metadata, params['block_scaling'])
     fit = fit_block_pca(dataset, n_components=params['n_components'],
                         feature_chunk=params['feature_chunk'], max_gram_gib=params['max_gram_gib'])
+    condition_output = {}
+    if condition_arrays is not None:
+        if len(condition_arrays) != len(arrays):
+            raise ValueError('Condition blocks must match the PCA feature blocks.')
+        scores = np.zeros((2, len(times), fit.weights.shape[1]), dtype=np.float64)
+        offset = 0
+        for mean, conditions in zip(arrays, condition_arrays):
+            mean, conditions = np.asarray(mean), np.asarray(conditions)
+            if conditions.shape != (2, *mean.shape) or not np.isfinite(conditions).all():
+                raise ValueError('Expected finite OLD/NEW × features × times profiles.')
+            if not np.allclose(conditions.mean(axis=0), mean, rtol=1e-4, atol=1e-6):
+                raise ValueError('PCA must be fitted to the equal-weight condition average.')
+            for start in range(0, len(mean), params['feature_chunk']):
+                stop = min(start + params['feature_chunk'], len(mean))
+                # Both conditions use the training mean and training scalar.
+                centered = conditions[:, start:stop, :].astype(np.float64)
+                centered -= mean[start:stop].mean(axis=1, dtype=np.float64)[None, :, None]
+                scores += (centered.transpose(0, 2, 1) @ fit.weights[offset + start:offset + stop]) * fit.dataset_scale
+            offset += len(mean)
+        if not np.allclose(scores.mean(axis=0), fit.scores, rtol=1e-4, atol=1e-6):
+            raise ValueError('Mean condition projection does not reproduce fitted PCA scores.')
+        condition_output = dict(condition_scores=scores, condition_labels=np.array(['old', 'new']))
     np.savez_compressed(folder / f'{name}.npz', scores=fit.scores, weights=fit.weights, times=times,
+                        **condition_output,
                         explained_variance=fit.explained_variance,
                         explained_variance_ratio=fit.explained_variance_ratio,
                         effective_dimensionality=fit.effective_dimensionality,

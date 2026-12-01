@@ -113,7 +113,7 @@ def inspect_subject(fmri_root, subject, reference_file, params):
     files += [p for p in (fmri_root / 'fMRIBehavioralTask' / f'SUBJ{subject}_{c}.txt'
                           for c in ('OLD', 'NEW')) if p.is_file()]
     records = [file_record(p, content=p.suffix in ('.txt', '.fsf', '.par', '.mat')) for p in dict.fromkeys(files)]
-    provenance = dict(inputs=records, parameters=params)
+    provenance = dict(inputs=records, parameters=params, profile_schema=2)
     return dict(feat=feat, settings=settings, events=events, image=image, tr=tr, motion=motion,
                 hp_sigma=hp_sigma, transform=transform, inputs=records, signature=fingerprint(provenance),
                 audit=dict(tr=tr, n_volumes=image.shape[3], mean_fd_mm=float(fd.mean()),
@@ -233,6 +233,8 @@ def prepare_subject(fmri_root, subject, reference_file, params, cache_dir, recom
             raise ValueError(f'{subject}: empty/nonfinite MNI profiles.')
         # Always equal-weight condition means, independently of trial counts.
         result = dict(profiles=profiles.mean(axis=0).T.astype(np.float32), times=lags,
+                      condition_profiles=profiles.transpose(0, 2, 1).astype(np.float32),
+                      condition_labels=np.array(['old', 'new']),
                       coordinates=coordinates, voxel_index=spatial_indices,
                       affine=reference.affine, shape=np.array(reference.shape))
         info['audit'].update(design_rank=int(rank), design_condition_number=float(condition_number),

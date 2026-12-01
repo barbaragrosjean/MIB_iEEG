@@ -44,11 +44,15 @@ def code_inputs():
             sorted(set(ROOT.glob('vs5_*.py')) | {ROOT / name for name in names})]
 
 
-def save_dataset(folder, name, arrays, metadata, times):
+def save_dataset(folder, name, arrays, metadata, times, condition_arrays=None):
     import numpy as np
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(folder / f'{name}.npz', times=times,
+    extra = {} if condition_arrays is None else dict(
+        condition_labels=np.array(['old', 'new']),
+        **{f'condition_block_{i}': np.asarray(a, dtype=np.float32)
+           for i, a in enumerate(condition_arrays)})
+    np.savez_compressed(folder / f'{name}.npz', times=times, **extra,
                         **{f'block_{i}': np.asarray(a, dtype=np.float32) for i, a in enumerate(arrays)})
     metadata.to_csv(folder / f'{name}_features.csv', index=False)
 
@@ -65,6 +69,15 @@ def load_dataset(folder, name):
     return arrays, metadata, times
 
 
+def load_condition_arrays(folder, name):
+    import numpy as np
+    with np.load(Path(folder) / f'{name}.npz') as archive:
+        if 'condition_labels' not in archive or list(archive['condition_labels']) != ['old', 'new']:
+            raise ValueError(f'{name}: OLD/NEW profiles are missing; rerun construction with --recompute.')
+        count = sum(key.startswith('block_') for key in archive.files)
+        return [archive[f'condition_block_{i}'] for i in range(count)]
+
+
 def construct(cfg, pairing, folder, recompute):
     import numpy as np
     import pandas as pd
@@ -74,6 +87,8 @@ def construct(cfg, pairing, folder, recompute):
     from vs5_0_utils_fmri import prepare_subject
     from vs5_1_utils_analysis import atlas_metadata, construct_fmri
     p = cfg['parameters']
+    if tuple(p['data']['conditions']) != (1, 2):
+        raise ValueError('OLD/NEW projections require electrophysiological conditions in order (1, 2).')
     # Validate the WHOLE cohort before the first expensive fMRI preparation.
     require_fmri_inputs(cfg, pairing)
     inputs = []
@@ -121,19 +136,24 @@ def construct(cfg, pairing, folder, recompute):
         electrodes = atlas_metadata(data['electrode_metadata'], p['atlas'])
         fmri_datasets, fmri_mapping, lag_times = construct_fmri(records, correspondence, electrodes,
                                                              p['configurations'], p['seed'])
+        fmri_conditions, _, _ = construct_fmri(records, correspondence, electrodes,
+                                              p['configurations'], p['seed'], conditions=True)
         meg_datasets, meg_mapping, _ = construct_five_datasets(data['meg'], data['meg_positions'],
             data['meg_subjects'], data['electrode_positions'], data['electrode_subjects'],
             seed=p['seed'], condition_mode='average', kinds=p['configurations'])
         fmri_mapping.to_csv(folder / 'fmri_voxel_mapping.csv', index=False)
         meg_mapping.to_csv(folder / 'meg_source_mapping.csv', index=False)
-        save_dataset(folder, 'ieeg', [data['ieeg'].mean(axis=0)], electrodes, data['times'])
+        save_dataset(folder, 'ieeg', [data['ieeg'].mean(axis=0)], electrodes, data['times'],
+                     condition_arrays=[data['ieeg']])
         for kind in p['configurations']:
             arrays, metadata = fmri_datasets[kind]
             metadata = atlas_metadata(metadata, p['atlas'])
-            save_dataset(folder, f'fmri_{kind}', arrays, metadata, lag_times)
+            save_dataset(folder, f'fmri_{kind}', arrays, metadata, lag_times,
+                         condition_arrays=fmri_conditions[kind][0])
             ds = meg_datasets[kind]
             save_dataset(folder, f'meg_{kind}', [a.mean(axis=0) for a in ds.arrays],
-                         atlas_metadata(ds.metadata, p['atlas']), data['times'])
+                         atlas_metadata(ds.metadata, p['atlas']), data['times'],
+                         condition_arrays=ds.arrays)
         # Store subject-level voxel metadata independently of the selected setup.
         for subject, record in records.items():
             meta = pd.DataFrame(record['coordinates'], columns=['x', 'y', 'z'])
@@ -166,11 +186,17 @@ def analyze(cfg, pairing, folder, parent):
         rows = []
         for name, modality in variants:
             arrays, metadata, times = load_dataset(parent, name)
-            fit = save_pca(folder / 'native', name, arrays, metadata, times, p)
+            conditions = load_condition_arrays(parent, name)
+            fit = save_pca(folder / 'native', name, arrays, metadata, times, p,
+                           condition_arrays=conditions)
             rows.append(dict(dataset=name, variant='native', modality=modality, n_components=fit.scores.shape[1]))
             if modality != 'fmri':
-                convolved = [hrf_transform(array, times, bold_times, p['hrf']) for array in arrays]
-                fit = save_pca(folder / 'hrf', name, convolved, metadata, bold_times, p)
+                import numpy as np
+                convolved_conditions = [np.stack([hrf_transform(c, times, bold_times, p['hrf'])
+                                                  for c in block]) for block in conditions]
+                convolved = [block.mean(axis=0) for block in convolved_conditions]
+                fit = save_pca(folder / 'hrf', name, convolved, metadata, bold_times, p,
+                               condition_arrays=convolved_conditions)
                 rows.append(dict(dataset=name, variant='hrf', modality=modality, n_components=fit.scores.shape[1]))
         import pandas as pd
         pd.DataFrame(rows).to_csv(folder / 'pca_index.csv', index=False)
