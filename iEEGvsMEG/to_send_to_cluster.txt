@@ -8,8 +8,8 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_create_pairs.py --
 
 # vs1:
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_construct/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+
 # After construction finishes: prepare/reuse the individual-trial cache required by vs2, vs3, and vs4.
-submit_to_cluster -n 2 -q long.q "python -u -c 'import sys; sys.path.insert(0, \"iEEGvsMEG\"); from vs0_run_analysis import ensure_trial_cache; ensure_trial_cache(\"iEEGvsMEG/out\")' " --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_manipulation/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_channels/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs1_pca/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
@@ -46,5 +46,7 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --conf
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_activity/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+
+
 # Reserved three-modality model: this writes only a not_implemented placeholder.
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
