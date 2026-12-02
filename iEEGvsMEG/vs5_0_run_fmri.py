@@ -45,13 +45,29 @@ def code_inputs():
 
 
 def save_dataset(folder, name, arrays, metadata, times, condition_arrays=None):
+    """Serialize OLD/NEW once; their equal-weight mean is the authoritative input.
+
+    Averaging and float32 conversion do not commute near cancellation. Deriving
+    stored means from the stored conditions avoids two inconsistent encodings.
+    """
     import numpy as np
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    extra = {} if condition_arrays is None else dict(
-        condition_labels=np.array(['old', 'new']),
-        **{f'condition_block_{i}': np.asarray(a, dtype=np.float32)
-           for i, a in enumerate(condition_arrays)})
+    extra = {}
+    if condition_arrays is not None:
+        if len(condition_arrays) != len(arrays):
+            raise ValueError(f'{name}: condition blocks must match mean blocks.')
+        saved_conditions, saved_means = [], []
+        for block_index, (mean, conditions) in enumerate(zip(arrays, condition_arrays)):
+            mean = np.asarray(mean)
+            conditions = np.asarray(conditions, dtype=np.float32)
+            if conditions.shape != (2, *mean.shape) or not np.isfinite(conditions).all():
+                raise ValueError(f'{name}, block {block_index}: expected finite OLD/NEW × features × times.')
+            saved_conditions.append(conditions)
+            saved_means.append(conditions.mean(axis=0, dtype=np.float64).astype(np.float32))
+        arrays = saved_means
+        extra = dict(condition_labels=np.array(['old', 'new']),
+                     **{f'condition_block_{i}': block for i, block in enumerate(saved_conditions)})
     np.savez_compressed(folder / f'{name}.npz', times=times, **extra,
                         **{f'block_{i}': np.asarray(a, dtype=np.float32) for i, a in enumerate(arrays)})
     metadata.to_csv(folder / f'{name}_features.csv', index=False)

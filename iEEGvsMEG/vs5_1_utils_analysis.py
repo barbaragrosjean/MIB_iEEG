@@ -194,34 +194,68 @@ def hrf_transform(values, times, output_times, params):
 
 
 def save_pca(folder, name, arrays, metadata, times, params, condition_arrays=None):
-    """Fit the condition mean and optionally project OLD/NEW in its shared basis."""
+    """Fit the float64 condition mean and project OLD/NEW in its shared basis.
+
+    Check stored means against a bound based on input precision and condition
+    magnitudes, rather than a fixed absolute tolerance on a cancelling mean.
+    Real discrepancies still fail, before any PCA is fitted or output written.
+    """
     folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
+    if condition_arrays is not None:
+        if len(condition_arrays) != len(arrays):
+            raise ValueError(f'{name}: condition blocks must match PCA feature blocks.')
+        canonical_means = []
+        for block_index, (mean, conditions) in enumerate(zip(arrays, condition_arrays)):
+            mean, conditions = np.asarray(mean), np.asarray(conditions)
+            if conditions.shape != (2, *mean.shape) or not np.isfinite(conditions).all() or not np.isfinite(mean).all():
+                raise ValueError(f'{name}, block {block_index}: expected finite OLD/NEW × features × times profiles.')
+            eps = max(np.finfo(a.dtype).eps if np.issubdtype(a.dtype, np.floating) else 0.
+                      for a in (mean, conditions))
+            eps = max(eps, np.finfo(np.float64).eps)
+            canonical = np.empty(mean.shape, dtype=np.float64)
+            for start in range(0, len(mean), params['feature_chunk']):
+                stop = min(start + params['feature_chunk'], len(mean))
+                block = conditions[:, start:stop, :].astype(np.float64)
+                expected = block.mean(axis=0)
+                stored = mean[start:stop].astype(np.float64)
+                scale = np.abs(block).mean(axis=0) + np.abs(expected) + np.abs(stored)
+                tolerance = 8 * eps * np.maximum(scale, np.finfo(np.float64).tiny)
+                difference = np.abs(stored - expected)
+                if np.any(difference > tolerance):
+                    raise ValueError(f'{name}, block {block_index}: stored input differs from the equal-weight '
+                                     f'OLD/NEW mean beyond rounding error (max difference={difference.max():.6g}). '
+                                     'Recompute fMRI construction; check condition order and correspondence if this persists.')
+                canonical[start:stop] = expected
+            canonical_means.append(canonical)
+        arrays = canonical_means
     dataset = as_dataset(name, arrays, metadata, params['block_scaling'])
     fit = fit_block_pca(dataset, n_components=params['n_components'],
                         feature_chunk=params['feature_chunk'], max_gram_gib=params['max_gram_gib'])
     condition_output = {}
     if condition_arrays is not None:
-        if len(condition_arrays) != len(arrays):
-            raise ValueError('Condition blocks must match the PCA feature blocks.')
         scores = np.zeros((2, len(times), fit.weights.shape[1]), dtype=np.float64)
         offset = 0
         for mean, conditions in zip(arrays, condition_arrays):
-            mean, conditions = np.asarray(mean), np.asarray(conditions)
-            if conditions.shape != (2, *mean.shape) or not np.isfinite(conditions).all():
-                raise ValueError('Expected finite OLD/NEW × features × times profiles.')
-            if not np.allclose(conditions.mean(axis=0), mean, rtol=1e-4, atol=1e-6):
-                raise ValueError('PCA must be fitted to the equal-weight condition average.')
+            conditions = np.asarray(conditions)
             for start in range(0, len(mean), params['feature_chunk']):
                 stop = min(start + params['feature_chunk'], len(mean))
-                # Both conditions use the training mean and training scalar.
-                centered = conditions[:, start:stop, :].astype(np.float64)
+                # Both conditions use exactly the fitted mean and fitted scalar.
+                centered = np.asarray(conditions[:, start:stop, :], dtype=np.float64).copy()
                 centered -= mean[start:stop].mean(axis=1, dtype=np.float64)[None, :, None]
                 scores += (centered.transpose(0, 2, 1) @ fit.weights[offset + start:offset + stop]) * fit.dataset_scale
             offset += len(mean)
-        if not np.allclose(scores.mean(axis=0), fit.scores, rtol=1e-4, atol=1e-6):
-            raise ValueError('Mean condition projection does not reproduce fitted PCA scores.')
+        projection_error = np.abs(scores.mean(axis=0) - fit.scores)
+        projection_scale = np.maximum(np.max(np.abs(scores), axis=(0, 1)), np.max(np.abs(fit.scores), axis=0))
+        # Small retained singular values amplify the Gram eigensolver's error.
+        # Combine a summation bound with a relative sqrt(eps) numerical floor.
+        relative_tolerance = max(64 * np.finfo(np.float64).eps * max(1, offset),
+                                 np.sqrt(np.finfo(np.float64).eps))
+        projection_tolerance = relative_tolerance * np.maximum(projection_scale, np.finfo(np.float64).tiny)
+        if np.any(projection_error > projection_tolerance[None, :]):
+            raise ValueError(f'{name}: mean condition projection does not reproduce fitted PCA scores '
+                             f'(max error={projection_error.max():.6g}).')
         condition_output = dict(condition_scores=scores, condition_labels=np.array(['old', 'new']))
+    folder.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(folder / f'{name}.npz', scores=fit.scores, weights=fit.weights, times=times,
                         **condition_output,
                         explained_variance=fit.explained_variance,
