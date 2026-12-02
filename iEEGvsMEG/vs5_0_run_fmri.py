@@ -30,9 +30,9 @@ def plan(config_path, override=None):
     cfg = read_config(path)
     return [dict(analysis=cfg['analysis'], pairing=pairing,
                  configurations=cfg['parameters']['configurations'],
-                 condition_mode='average',
+                 condition_mode=cfg['parameters']['condition_mode'],
                  output=str(path.parent / pairing),
-                 dependencies=[] if cfg['analysis'] in ('vs5_fMRI_construct', 'vs5_fMRI_joint')
+                 dependencies=[] if cfg['analysis'] in ('vs5_fMRI_construct', 'vs5_fMRI_joint', 'vs5_fMRI_models')
                      else [cfg['parameters']['construction_config']],
                  status='not_implemented' if cfg['analysis'] == 'vs5_fMRI_joint' else 'planned')
             for pairing in select_pairings(cfg, override)]
@@ -156,7 +156,7 @@ def construct(cfg, pairing, folder, recompute):
                                               p['configurations'], p['seed'], conditions=True)
         meg_datasets, meg_mapping, _ = construct_five_datasets(data['meg'], data['meg_positions'],
             data['meg_subjects'], data['electrode_positions'], data['electrode_subjects'],
-            seed=p['seed'], condition_mode='average', kinds=p['configurations'])
+            seed=p['seed'], condition_mode=cfg['parameters']['condition_mode'], kinds=p['configurations'])
         fmri_mapping.to_csv(folder / 'fmri_voxel_mapping.csv', index=False)
         meg_mapping.to_csv(folder / 'meg_source_mapping.csv', index=False)
         save_dataset(folder, 'ieeg', [data['ieeg'].mean(axis=0)], electrodes, data['times'],
@@ -236,7 +236,7 @@ def run(config_path, pairing, recompute=False):
     if pairing not in select_pairings(cfg, [pairing]):
         raise ValueError('Invalid pairing.')
     destination = path.parent / pairing
-    if cfg['analysis'] not in ('vs5_fMRI_construct', 'vs5_fMRI_joint'):
+    if cfg['analysis'] not in ('vs5_fMRI_construct', 'vs5_fMRI_joint', 'vs5_fMRI_models'):
         parent = run(cfg['parameters']['construction_config'], pairing, recompute=recompute)
         verify_manifest(parent)
     computational = {key: value for key, value in cfg.items() if key not in ('command', 'pairings')}
@@ -258,6 +258,9 @@ def run(config_path, pairing, recompute=False):
                 inputs, status = [], 'not_implemented'
             elif cfg['analysis'] == 'vs5_fMRI_construct':
                 inputs, status = construct(cfg, pairing, staging, recompute)
+            elif cfg['analysis'] == 'vs5_fMRI_models':
+                from vs5_2_utils_models import run_models
+                inputs, status = run_models(cfg, pairing, staging, recompute)
             else:
                 inputs, status = analyze(cfg, pairing, staging, parent)
             (staging / 'config_snapshot.json').write_text(json.dumps(cfg, indent=2))

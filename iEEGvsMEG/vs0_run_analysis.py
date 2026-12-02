@@ -88,7 +88,7 @@ def specificity_config(out_root, pairing):
 
 def required_analyses(analysis):
     if analysis in FMRI_ANALYSES:
-        return [] if analysis in ('vs5_fMRI_construct','vs5_fMRI_joint') else ['vs5_fMRI_construct']
+        return [] if analysis in ('vs5_fMRI_construct','vs5_fMRI_joint','vs5_fMRI_models') else ['vs5_fMRI_construct']
     if analysis in ('vs1_construct','vs4_decoding'):return []
     if analysis in (*COVERAGE,'vs1_channel_space','vs2_cov_models','vs2_plssvd_fit','vs3_subspace','vs3_weight_stability','vs3_weights'):
         return ['vs1_construct']

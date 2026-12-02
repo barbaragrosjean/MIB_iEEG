@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "analysis": "vs5_fMRI_models",
+  "pairings": "match",
+  "parameters": {
+    "condition_mode": "average",
+    "configurations": [
+      "full_concatenated"
+    ],
+    "pairing_dir": "{OUT}/vs0_pairs",
+    "construction_config": "{OUT}/vs5_fMRI_construct/config.json",
+    "cache_dir": "{OUT}/vs5_fMRI_models/shared/windows",
+    "models": [
+      "signal",
+      "hrf_trial",
+      "hrf_pitch"
+    ],
+    "n_components": 5,
+    "feature_chunk": 2048,
+    "max_gram_gib": 2.0,
+    "block_scaling": true,
+    "lag_step_seconds": null,
+    "preview_voxels": 16,
+    "preparation": {
+      "window_seconds": 7.0,
+      "acquisition_time_offset_seconds": 0.0,
+      "demean_run": true,
+      "trial_event_model": "duration",
+      "pitch_offsets_seconds": [
+        0.0,
+        0.35,
+        0.7,
+        1.05,
+        1.4
+      ],
+      "pitch_timing_provisional": true,
+      "ridge_alpha": 0.1,
+      "registration_chunk_frames": 16,
+      "hrf": {
+        "model": "gamma",
+        "dt_seconds": 0.01,
+        "duration_seconds": 32.0,
+        "delay_seconds": 6.0,
+        "dispersion_seconds": 3.0
+      }
+    }
+  },
+  "command": "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_models/config.json"
+}

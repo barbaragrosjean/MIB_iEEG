@@ -151,3 +151,47 @@ Use `vs5_fMRI_coverage_visualization.ipynb`, `vs5_fMRI_pca.ipynb`, `vs5_fMRI_act
 The fit folders retain `none/iteration_000` and `<null>/iteration_000` through `iteration_099`. Metadata records the actual iteration counts, the CV design, and the requested null count. Comparison tables keep the single observed result once; they broadcast it only when calculating null-minus-observed differences. Full split audits must agree before comparison. Legacy repeated-CV output remains supported with `cv_design: "repeated"` and `n_iterations`. Resuming with changed design/options is rejected; old fit outputs require explicit recomputation, followed by evaluation, PCA, permutation comparison, and selection.
 
 Component selection uses `selection_rule: "fixed_null_quantile"`: retain the leading rank prefix whose observed held-out fold-mean signed covariance strictly exceeds the per-rank 95th null percentile, floored at zero. The displayed exceedance fraction is diagnostic, not the former repeated-split support rule. Selection is descriptive and has no multiple-comparison correction. The evaluation notebook retains match/order/random modes, distinguishes fold SD from pairing SD/SEM, and labels unavailable within-fold PCA SD for the sole observed fit.
+
+### Trial-window fMRI PCA (`vs5_fMRI_models`)
+
+The shared runner accepts `out/vs5_fMRI_models/config.json`. This stage reads the
+construction configuration for paths, participant identities, and atlas settings;
+it does not run the legacy FIR construction. `--recompute` replaces completed
+results only after staging succeeds and archives previous results.
+
+The three models are `signal` (measured run-demeaned BOLD), `hrf_trial` (one fixed
+HRF convolved with the timing-file event duration per trial), and `hrf_pitch`
+(five fixed impulse HRFs per trial). Pitch offsets are provisionally 0, 0.35,
+0.70, 1.05, and 1.40 seconds. Actual pitch durations are not assumed. HRF amplitudes
+are fitted jointly on the full run, with motion, motion derivatives, and an
+intercept as unpenalized nuisance terms. Task and nuisance designs receive the
+logged FEAT high-pass filter. The configurable ridge penalty acts on unit-L2,
+nuisance-residualized task regressors. There is no AR prewhitening or inferential
+GLM interpretation. Saved diagnostics report conditioning, rank, effective degrees
+of freedom, and descriptive in-sample fit.
+
+All models produce target-trial windows at lags in `[0, 7)` seconds. With TR=1.4 s,
+these are 0, 1.4, 2.8, 4.2, and 5.6 s. Measured windows use linear interpolation
+without extrapolation; HRF windows reconstruct only that trial's fitted component,
+without neighboring-trial contributions. These are model-dependent signals, not
+HRF amplitude coefficients. The 7-s window does not cover the full BOLD tail.
+
+Let `B[s,c,r,l,v]` denote participant, condition, ordinal trial, lag, and voxel.
+The common retained trial count is the minimum over participants and conditions.
+For `condition_mode="average"`, the participant block is
+`X_s[(r,l),v] = (B[s,OLD,r,l,v] + B[s,NEW,r,l,v])/2`.
+For `condition_mode="concatenate"`, it is
+`X_s[(c,r,l),v] = B[s,c,r,l,v]`.
+Participants are concatenated along features: `X = [X_1 ... X_S]`. Each feature is
+centered over the fitted observations; voxels are not standardized. Optional
+block scaling is one global scalar and does not change PCA directions. Both
+conditions are projected using the same fitted feature means and PCA basis.
+Trial order across participants is not verified stimulus correspondence.
+
+Outputs include a separate directory for each model (`pca.npz`, `weights.npy`),
+`features.csv` (subject, MNI voxel, coordinates, atlas), `trial_selection.csv`,
+participant/audit tables, and a small preparation preview. Subject-window caches
+can be large. Exact observation-Gram PCA enforces `max_gram_gib`. The beginning of
+`vs5_fMRI_coverage_visualization.ipynb` and the standalone `vs5_fMRI_models.ipynb`
+show preparation profiles, the first five condition-projected PCA time courses,
+and thresholded spatial loadings. Notebook plotting code is inline.

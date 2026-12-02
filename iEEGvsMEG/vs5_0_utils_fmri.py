@@ -143,6 +143,9 @@ def transform_image(source, destination, info, reference_file, nearest=False):
         command = ['applywarp', f'--in={source}', f'--ref={reference_file}',
                    f'--warp={transform}', f'--out={destination}',
                    '--interp=nn' if nearest else '--interp=trilinear']
+    elif nib.load(source).ndim == 4:
+        command = ['applyxfm4D', str(source), str(reference_file), str(destination),
+                   str(transform), '-singlematrix']
     else:
         command = ['flirt', '-in', str(source), '-ref', str(reference_file), '-applyxfm',
                    '-init', str(transform), '-interp', 'nearestneighbour' if nearest else 'trilinear',

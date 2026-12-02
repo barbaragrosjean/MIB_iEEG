@@ -50,3 +50,6 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --conf
 
 # Reserved three-modality model: this writes only a not_implemented placeholder.
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
+
+# Three fMRI window models (settings only; no legacy FIR prerequisite):
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_models/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
