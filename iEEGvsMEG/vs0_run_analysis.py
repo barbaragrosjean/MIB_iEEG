@@ -140,6 +140,9 @@ def source_inputs(out_root, analysis, pairing):
 
 
 # Known pre-update fingerprints preserve existing cluster checkpoints.
+_PRE_FMRI_RUNNER = '355f2512b7a768b38488fdec46b9a2445eb641ad4547784b054ae2c17197b2cf'
+_PRE_FMRI_CODE = {'vs5_0_run_fmri.py': '36550ad1116af3c9a2e9e292ba1e1d7c2453b71a01d705217d9021d2795fce9b', 'vs5_0_utils_config.py': '667e938fb8dde7fd320d49bc09e61b960b150e3e0a0679760b56cb2d802f7817', 'vs5_0_utils_fmri.py': 'f1f7638cb38ed17077ed2efa31ed42687219c92e847eb69aed7ef5e0cc65f009', 'vs5_1_utils_analysis.py': '9620865b51baca8e40b43a35b6ab029118651d82545aacb30ae82958921e22b8', 'vs5_3_run_joint.py': '4a5e725b2373dec15e019b0704b71387cd7880373cf0e5164876a0e1e9a18f18'}
+
 _PREVIOUS_RESUME_RUNNER = '088127cde241f5b8d4d432dca4188bbb61e3be611f511ade4a97a3bfa430a789'
 _LEGACY_RUNNER = 'fce4e683a32d68052de3c63d3dab75bf1c78b323a755166b5296fbb801eb1817'
 _LEGACY_PLSSVD_CONFIGS = {'b6e68129a76cdf4043225ff6d73aa07f7fb2a0ebfd83ae877f26314d7841fdaa': 'e59dc74d1d9523724ddeb24a762eaad4f07ff3aca0d5b437e1c38d60723fc54b', '617f3bf56756290f7fc24970373d0ec9222de39fbdb48194e61d4e912b94a0a9': 'e1f38f2c9418f599d014c38dc24b325fa7ddf2b6dcce87a36cda33cc74b7c018', 'c0b852c2e6042f87672d0501c8ed9d05d1b49c0e753a75e6d8ef18ffe3c221cb': 'd69c9094e8e7466376b1c04488c541c860e14d6f5e3e267476c8f2442dd5f18d', 'b3540486cd8c832949ac4bc6fe7f91ad7c4eab65eea15fe0fbb270d516fd1715': 'ebd2b41b49926fd64f5cef4cb1327736b4f6220664d68b7377ce15f68778c4d3', 'c301a99621a254d849b4667b399ea131dd3711e536a22cde0b50bd442d2c27f8': '57697c37e643801ba04692ae2f7f5f507229b6457631a52a1fced1725ad7b72d'}
@@ -156,6 +159,16 @@ def compatible_signatures(expected, payload):
     previous = dict(payload, code=dict(payload['code']))
     previous['code']['vs0_run_analysis.py'] = _PREVIOUS_RESUME_RUNNER
     signatures.add(hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest())
+    # The historical runner differs only in fMRI dispatch and resume metadata.
+    # fMRI modules are not used by construction or PLSSVD computations.
+    if not any(name.startswith('vs5_') for name in payload['configs']):
+        for configs in (payload['configs'], legacy['configs']):
+            historical_code = {name: value for name, value in payload['code'].items()
+                               if not name.startswith('vs5_')}
+            historical_code.update(_PRE_FMRI_CODE)
+            historical_code['vs0_run_analysis.py'] = _PRE_FMRI_RUNNER
+            historical = dict(payload, configs=configs, code=historical_code)
+            signatures.add(hashlib.sha256(json.dumps(historical, sort_keys=True).encode()).hexdigest())
     return signatures
 
 

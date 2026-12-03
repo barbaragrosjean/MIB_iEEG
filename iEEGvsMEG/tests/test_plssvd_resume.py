@@ -22,6 +22,23 @@ class ResumeTests(unittest.TestCase):
         payload['inputs'] = ['changed data']
         self.assertNotIn(digest, runner.compatible_signatures('current', payload))
 
+    def test_historical_fmri_changes_do_not_invalidate_plssvd(self):
+        key = next(iter(runner._LEGACY_PLSSVD_CONFIGS))
+        payload = dict(configs={'vs2_plssvd_fit': key},
+                       code={'vs0_run_analysis.py': 'current', 'vs5_2_utils_models.py': 'new',
+                             'numerics.py': 'unchanged'}, inputs=['data'])
+        historical = dict(payload,
+                          configs={'vs2_plssvd_fit': runner._LEGACY_PLSSVD_CONFIGS[key]},
+                          code=dict(runner._PRE_FMRI_CODE, **{'vs0_run_analysis.py': runner._PRE_FMRI_RUNNER,
+                                                             'numerics.py': 'unchanged'}))
+        digest = hashlib.sha256(json.dumps(historical, sort_keys=True).encode()).hexdigest()
+        self.assertIn(digest, runner.compatible_signatures('current', payload))
+        payload['code']['numerics.py'] = 'changed'
+        self.assertNotIn(digest, runner.compatible_signatures('current', payload))
+        payload['code']['numerics.py'] = 'unchanged'
+        payload['configs']['vs2_plssvd_fit'] = 'changed options'
+        self.assertNotIn(digest, runner.compatible_signatures('current', payload))
+
     def test_stale_dependency_reports_changed_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); folder = root/'vs1_construct'/'match'; folder.mkdir(parents=True)
