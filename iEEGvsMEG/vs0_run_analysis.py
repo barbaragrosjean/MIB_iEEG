@@ -140,6 +140,7 @@ def source_inputs(out_root, analysis, pairing):
 
 
 # Known pre-update fingerprints preserve existing cluster checkpoints.
+_PREVIOUS_RESUME_RUNNER = '088127cde241f5b8d4d432dca4188bbb61e3be611f511ade4a97a3bfa430a789'
 _LEGACY_RUNNER = 'fce4e683a32d68052de3c63d3dab75bf1c78b323a755166b5296fbb801eb1817'
 _LEGACY_PLSSVD_CONFIGS = {'b6e68129a76cdf4043225ff6d73aa07f7fb2a0ebfd83ae877f26314d7841fdaa': 'e59dc74d1d9523724ddeb24a762eaad4f07ff3aca0d5b437e1c38d60723fc54b', '617f3bf56756290f7fc24970373d0ec9222de39fbdb48194e61d4e912b94a0a9': 'e1f38f2c9418f599d014c38dc24b325fa7ddf2b6dcce87a36cda33cc74b7c018', 'c0b852c2e6042f87672d0501c8ed9d05d1b49c0e753a75e6d8ef18ffe3c221cb': 'd69c9094e8e7466376b1c04488c541c860e14d6f5e3e267476c8f2442dd5f18d', 'b3540486cd8c832949ac4bc6fe7f91ad7c4eab65eea15fe0fbb270d516fd1715': 'ebd2b41b49926fd64f5cef4cb1327736b4f6220664d68b7377ce15f68778c4d3', 'c301a99621a254d849b4667b399ea131dd3711e536a22cde0b50bd442d2c27f8': '57697c37e643801ba04692ae2f7f5f507229b6457631a52a1fced1725ad7b72d'}
 
@@ -151,7 +152,11 @@ def compatible_signatures(expected, payload):
     for name, value in legacy['configs'].items():
         if name.startswith('vs2_plssvd_'):
             legacy['configs'][name] = _LEGACY_PLSSVD_CONFIGS.get(value, value)
-    return {expected, hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()}
+    signatures = {expected, hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()}
+    previous = dict(payload, code=dict(payload['code']))
+    previous['code']['vs0_run_analysis.py'] = _PREVIOUS_RESUME_RUNNER
+    signatures.add(hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest())
+    return signatures
 
 
 def signature(out_root, analysis, pairing):
@@ -219,7 +224,20 @@ def validate_result(out_root, analysis, pairing):
     path=output_path(out_root,analysis,pairing);manifest=json.loads((path/'manifest.json').read_text())
     expected,payload=signature(out_root,analysis,pairing)
     if manifest.get('status')!='complete' or manifest['signature'] not in compatible_signatures(expected,payload):
-        raise ValueError(f'Stale results: {path}. Run its config with --recompute.')
+        saved = manifest.get('provenance', {})
+        differences = []
+        for section in sorted(set(saved) | set(payload)):
+            before, after = saved.get(section), payload.get(section)
+            if before == after:
+                continue
+            if isinstance(before, dict) and isinstance(after, dict):
+                differences.extend(f'{section}.{key}: saved={before.get(key)!r}, current={after.get(key)!r}'
+                                   for key in sorted(set(before) | set(after)) if before.get(key) != after.get(key))
+            else:
+                differences.append(f'{section}: saved={before!r}, current={after!r}')
+        detail = '\n'.join(differences) or 'No provenance differences found; check manifest status/signature.'
+        raise ValueError(f'Stale results: {path}.\nProvenance differences:\n{detail}\n'
+                         'Review these differences before deciding whether recomputation is necessary.')
     for record in manifest['outputs']:
         file=path/record['path']
         if not file.is_file() or file.stat().st_size!=record['size']:

@@ -22,6 +22,16 @@ class ResumeTests(unittest.TestCase):
         payload['inputs'] = ['changed data']
         self.assertNotIn(digest, runner.compatible_signatures('current', payload))
 
+    def test_stale_dependency_reports_changed_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); folder = root/'vs1_construct'/'match'; folder.mkdir(parents=True)
+            saved = dict(configs={}, code={'numerics.py': 'old'})
+            current = dict(configs={}, code={'numerics.py': 'new'})
+            (folder/'manifest.json').write_text(json.dumps(dict(status='complete', signature='old', provenance=saved, outputs=[])))
+            with patch.object(runner, 'signature', return_value=('new', current)):
+                with self.assertRaisesRegex(ValueError, r'code.numerics.py: saved='):
+                    runner.validate_result(root, 'vs1_construct', 'match')
+
     def test_interrupted_fit_is_reused_and_summary_is_filtered(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); analysis = 'vs2_plssvd_fit'; folder = root/analysis; folder.mkdir()
