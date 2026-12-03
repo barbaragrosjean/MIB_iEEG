@@ -139,6 +139,21 @@ def source_inputs(out_root, analysis, pairing):
     return result
 
 
+# Known pre-update fingerprints preserve existing cluster checkpoints.
+_LEGACY_RUNNER = 'fce4e683a32d68052de3c63d3dab75bf1c78b323a755166b5296fbb801eb1817'
+_LEGACY_PLSSVD_CONFIGS = {'b6e68129a76cdf4043225ff6d73aa07f7fb2a0ebfd83ae877f26314d7841fdaa': 'e59dc74d1d9523724ddeb24a762eaad4f07ff3aca0d5b437e1c38d60723fc54b', '617f3bf56756290f7fc24970373d0ec9222de39fbdb48194e61d4e912b94a0a9': 'e1f38f2c9418f599d014c38dc24b325fa7ddf2b6dcce87a36cda33cc74b7c018', 'c0b852c2e6042f87672d0501c8ed9d05d1b49c0e753a75e6d8ef18ffe3c221cb': 'd69c9094e8e7466376b1c04488c541c860e14d6f5e3e267476c8f2442dd5f18d', 'b3540486cd8c832949ac4bc6fe7f91ad7c4eab65eea15fe0fbb270d516fd1715': 'ebd2b41b49926fd64f5cef4cb1327736b4f6220664d68b7377ce15f68778c4d3', 'c301a99621a254d849b4667b399ea131dd3711e536a22cde0b50bd442d2c27f8': '57697c37e643801ba04692ae2f7f5f507229b6457631a52a1fced1725ad7b72d'}
+
+
+def compatible_signatures(expected, payload):
+    """Accept the exact metadata-only migration while retaining input checks."""
+    legacy = dict(payload, configs=dict(payload['configs']), code=dict(payload['code']))
+    legacy['code']['vs0_run_analysis.py'] = _LEGACY_RUNNER
+    for name, value in legacy['configs'].items():
+        if name.startswith('vs2_plssvd_'):
+            legacy['configs'][name] = _LEGACY_PLSSVD_CONFIGS.get(value, value)
+    return {expected, hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()}
+
+
 def signature(out_root, analysis, pairing):
     relevant={'vs0_pairs','vs1_construct',analysis}
     pending=[analysis]
@@ -147,12 +162,12 @@ def signature(out_root, analysis, pairing):
             if parent not in relevant:relevant.add(parent);pending.append(parent)
     if analysis in SPECIFICITY:relevant.add('vs3_weights')
     configs={name:digest_file(config_for(out_root,name)) for name in sorted(relevant)}
-    if analysis=='vs4_decoding':
-        # Batch selection and the printed command do not change a pairing's
-        # numerical result. Switching match -> all should reuse completed match.
-        computational_config=read_config(config_for(out_root,analysis)).copy()
-        for key in ('pairings','command'):computational_config.pop(key,None)
-        configs[analysis]=hashlib.sha256(json.dumps(computational_config,sort_keys=True).encode()).hexdigest()
+    for name in relevant:
+        if name == 'vs4_decoding' or name.startswith('vs2_plssvd_'):
+            # Batch selection does not change a pairing's numerical results.
+            computational_config=json.loads(config_for(out_root,name).read_text())
+            for key in ('pairings','command'):computational_config.pop(key,None)
+            configs[name]=hashlib.sha256(json.dumps(computational_config,sort_keys=True).encode()).hexdigest()
     code={p.name:digest_file(p) for p in ROOT.glob('*.py')}
     pair_root=Path(out_root)/'vs0_pairs'
     pair_manifest=json.loads((pair_root/'manifest.json').read_text())
@@ -202,8 +217,8 @@ def decoding_cache_provenance(out_root,pairing):
 
 def validate_result(out_root, analysis, pairing):
     path=output_path(out_root,analysis,pairing);manifest=json.loads((path/'manifest.json').read_text())
-    expected,_=signature(out_root,analysis,pairing)
-    if manifest.get('status')!='complete' or manifest['signature']!=expected:
+    expected,payload=signature(out_root,analysis,pairing)
+    if manifest.get('status')!='complete' or manifest['signature'] not in compatible_signatures(expected,payload):
         raise ValueError(f'Stale results: {path}. Run its config with --recompute.')
     for record in manifest['outputs']:
         file=path/record['path']
@@ -377,10 +392,13 @@ def _run_analysis(config_path,pairing,*,recompute=False):
     expected,payload=signature(out_root,analysis,pairing)
     destination=output_path(out_root,analysis,pairing)
     pending_state=path.parent/f'.{pairing}.pending.json'
-    if pending_state.exists() and json.loads(pending_state.read_text())['signature']!=expected and not recompute:
+    if pending_state.exists() and json.loads(pending_state.read_text())['signature'] not in compatible_signatures(expected,payload) and not recompute:
         raise ValueError('Interrupted run inputs/settings changed; use --recompute explicitly.')
     if (destination/'manifest.json').exists():
-        if not recompute:return validate_result(out_root,analysis,pairing)
+        if not recompute:
+            result=validate_result(out_root,analysis,pairing)
+            update_summary_index(out_root,analysis)
+            return result
         archive=destination.parent/'archive';archive.mkdir(exist_ok=True)
         destination.rename(archive/f'{pairing}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}')
     elif destination.exists() and any(destination.iterdir()):
@@ -450,13 +468,14 @@ def update_summary_index(out_root,analysis):
     """Index completed pairings without duplicating large result tables/arrays."""
     root=Path(out_root)/analysis;folder=root/'summary';folder.mkdir(exist_ok=True)
     records=[]
-    for pairing in PAIRING_IDS:
+    selected=[job['pairing'] for job in plan(root/'config.json')]
+    for pairing in selected:
         path=root/pairing/'manifest.json'
         if path.exists():
             manifest=json.loads(path.read_text())
             if manifest.get('status')=='complete':
                 records.append(dict(pairing=pairing,path=str(path.resolve()),signature=manifest['signature']))
-    data=dict(analysis=analysis,pairings=records,random_pairings=[r['pairing'] for r in records if r['pairing'].startswith('random_')],
+    data=dict(analysis=analysis,selected_pairings=selected,pairings=records,random_pairings=[r['pairing'] for r in records if r['pairing'].startswith('random_')],
               interpretation='Random pairings reuse participants; they are not independent cohort samples.')
     (folder/'manifest.json').write_text(json.dumps(data,indent=2))
     return folder

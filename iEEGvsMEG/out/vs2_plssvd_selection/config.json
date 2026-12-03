@@ -2,7 +2,11 @@
   "command": "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs2_plssvd_selection/config.json",
   "schema_version": 1,
   "analysis": "vs2_plssvd_selection",
-  "pairings": "all",
+  "pairings": [
+    "match",
+    "order",
+    "random_001"
+  ],
   "parameters": {
     "n_components": 100,
     "null_quantile": 0.95,
