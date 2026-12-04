@@ -6,10 +6,9 @@ import nibabel as nib
 import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
-from scipy.spatial.distance import cdist
 from scipy.stats import gamma
 
-from vs1_utils_coverage_matching import Dataset, normalize_dataset, fit_block_pca, cross_correlations
+from vs1_utils_coverage_matching import Dataset, normalize_dataset, fit_block_pca
 
 
 def atlas_metadata(metadata, atlas):
@@ -266,47 +265,3 @@ def save_pca(folder, name, arrays, metadata, times, params, condition_arrays=Non
                         n_features=fit.n_features, n_observations=fit.n_observations)
     metadata.to_csv(folder / f'{name}_features.csv', index=False)
     return fit
-
-
-def write_activity(folder, reference_name, arrays, metadata, reference_times,
-                   target_arrays, target_metadata, target_times, params):
-    """Every reference × target pair, streamed to compressed blocks.
-
-    IDs in each block join to normalized feature CSVs containing coordinates and
-    atlas identity. No distance cutoff, nearest-neighbor approximation, shell
-    averaging, or significance filtering is applied to the saved pairs.
-    """
-    if not np.array_equal(reference_times, target_times):
-        raise ValueError('Activity correlations require an explicitly aligned BOLD-lag grid.')
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    reference = np.concatenate(arrays, axis=0)
-    metadata.to_csv(folder / 'reference_features.csv', index=False)
-    target_metadata.to_csv(folder / 'target_features.csv', index=False)
-    offsets = np.cumsum([0, *[len(a) for a in target_arrays]])
-    rows = []
-    rchunk, tchunk = params['reference_chunk'], params['target_chunk']
-    xyz = metadata[['x', 'y', 'z']].to_numpy(float)
-    target_xyz = target_metadata[['x', 'y', 'z']].to_numpy(float)
-    n_pairs = len(reference) * len(target_metadata)
-    print(f'{reference_name}: {n_pairs:,} pairs; correlations + distances alone '
-          f'require {n_pairs * 8 / 2**30:.2f} GiB before compression.', flush=True)
-    for block, target in enumerate(target_arrays):
-        for start in range(0, len(reference), rchunk):
-            stop = min(start + rchunk, len(reference))
-            for local in range(0, len(target), tchunk):
-                local_stop = min(local + tchunk, len(target))
-                first, last = offsets[block] + local, offsets[block] + local_stop
-                correlation = cross_correlations(reference[start:stop].T, target[local:local_stop].T)
-                distances = cdist(xyz[start:stop], target_xyz[first:last])
-                filename = f'pairs_{start:07d}_{first:09d}.npz'
-                np.savez_compressed(folder / filename, reference_index=np.arange(start, stop),
-                                    target_index=np.arange(first, last), correlation=correlation.astype(np.float32),
-                                    distance_mm=distances.astype(np.float32))
-                rows.append(dict(file=filename, n_pairs=correlation.size, n_finite=int(np.isfinite(correlation).sum())))
-    pd.DataFrame(rows).to_csv(folder / 'blocks.csv', index=False)
-    np.savez_compressed(folder / 'reference_profiles.npz', profiles=reference, times=reference_times)
-    (folder / 'interpretation.json').write_text(json.dumps(dict(reference=reference_name,
-         metric='signed Pearson r of HRF-convolved evoked profiles and mean-condition FIR BOLD profiles',
-         independent_observations=False, significance_tests=False,
-         warning='Descriptive shape similarity; not simultaneous neurovascular coupling. See HRF configuration.'), indent=2))

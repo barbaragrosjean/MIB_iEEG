@@ -1,6 +1,6 @@
 {
   "command": "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_joint/config.json",
-  "schema_version": 1,
+  "schema_version": 2,
   "analysis": "vs5_fMRI_joint",
   "pairings": "match",
   "parameters": {

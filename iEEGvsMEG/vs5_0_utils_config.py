@@ -7,7 +7,7 @@ import re
 from vs0_utils_pairing import PAIRING_IDS, pairing_paths
 
 ROOT = Path(__file__).resolve().parent
-ANALYSES = ('vs5_fMRI_construct', 'vs5_fMRI_activity', 'vs5_fMRI_pca', 'vs5_fMRI_joint', 'vs5_fMRI_models')
+ANALYSES = ('vs5_fMRI_prep', 'vs5_fMRI_construct', 'vs5_fMRI_pca', 'vs5_fMRI_joint')
 SETUPS = ('full_average', 'full_concatenated', 'coverage_average', 'paired_coverage', 'random_control')
 
 
@@ -22,7 +22,7 @@ def read_config(path):
             return {key: expand(item) for key, item in value.items()}
         return value
     cfg = expand(json.loads(path.read_text()))
-    path_keys = {'construction_config', 'pairing_dir', 'root', 'reference', 'cache_dir',
+    path_keys = {'construction_config', 'preparation_config', 'temporary_dir', 'pairing_dir', 'root', 'reference', 'cache_dir',
                  'subject_map_csv', 'meg_dir', 'ieeg_dir', 'project_path', 'metadata_csv',
                  'meg_times_file', 'average_cache_dir', 'maps', 'labels'}
     def resolve_paths(value):
@@ -37,46 +37,42 @@ def read_config(path):
             for item in value:
                 resolve_paths(item)
     resolve_paths(cfg)
-    if cfg.get('schema_version') != 1 or cfg.get('analysis') not in ANALYSES:
-        raise ValueError('Unknown vs5 analysis or configuration schema.')
+    if cfg.get('analysis') not in ANALYSES:
+        raise ValueError('Inactive vs5 analysis. Use prep -> construct -> pca; activity was removed and models is replaced by prep.')
+    if cfg.get('schema_version') != 2:
+        raise ValueError('vs5 requires schema_version 2: shared three-model preparation. Use the updated configurations; old FIR outputs are not reused.')
     p = cfg['parameters']
-    if cfg['analysis'] == 'vs5_fMRI_models':
-        if p.get('condition_mode') not in ('average', 'concatenate'):
-            raise ValueError('Select condition_mode average or concatenate.')
-        if p.get('configurations') != ['full_concatenated']:
-            raise ValueError('Trial-window models currently concatenate participants along features.')
-        if not p.get('models') or not set(p['models']) <= {'signal', 'hrf_trial', 'hrf_pitch'} or len(set(p['models'])) != len(p['models']):
-            raise ValueError('Select unique signal, hrf_trial, hrf_pitch models.')
-        prep = p['preparation']
-        import math
-        for value in (prep['window_seconds'], prep['hrf']['dt_seconds'], prep['hrf']['duration_seconds'], prep['hrf']['delay_seconds'], prep['hrf']['dispersion_seconds'], p['max_gram_gib']):
-            if not math.isfinite(value) or value <= 0:
-                raise ValueError('Window, HRF parameters and memory budget must be positive finite values.')
-        if not math.isfinite(prep['ridge_alpha']) or prep['ridge_alpha'] < 0:
-            raise ValueError('ridge_alpha must be finite and nonnegative.')
-        offsets = prep['pitch_offsets_seconds']
-        if not offsets or any(not math.isfinite(v) or v < 0 for v in offsets) or any(b <= a for a,b in zip(offsets, offsets[1:])):
-            raise ValueError('Pitch offsets must be finite, nonnegative and strictly increasing.')
-        if prep['trial_event_model'] not in ('duration', 'impulse') or prep['hrf']['model'] not in ('gamma', 'spm'):
-            raise ValueError('Invalid event model or HRF shape.')
-        if p['lag_step_seconds'] is not None and (not math.isfinite(p['lag_step_seconds']) or p['lag_step_seconds'] <= 0):
-            raise ValueError('lag_step_seconds must be positive or null (native TR).')
-        for key in ('registration_chunk_frames',):
-            if not isinstance(prep[key], int) or prep[key] < 1:
-                raise ValueError(f'{key} must be a positive integer.')
-    elif p.get('condition_mode') != 'average':
-        raise ValueError('vs5 always uses the equal-weight mean of old and new conditions.')
-    if not p.get('configurations') or not set(p['configurations']) <= set(SETUPS):
-        raise ValueError(f'Configurations must be selected from {SETUPS}.')
-    if len(set(p['configurations'])) != len(p['configurations']):
-        raise ValueError('Duplicate configurations.')
-    for key in ('n_components', 'feature_chunk', 'reference_chunk', 'target_chunk', 'preview_voxels'):
-        if key in p and (isinstance(p[key], bool) or not isinstance(p[key], int) or p[key] < 1):
+    if cfg['analysis'] == 'vs5_fMRI_joint':
+        return cfg
+    modes = p.get('condition_modes', [p['condition_mode']] if 'condition_mode' in p else [])
+    if not modes or len(set(modes)) != len(modes) or not set(modes) <= {'average', 'concatenate'}:
+        raise ValueError('Select unique condition_modes: average and/or concatenate.')
+    p['condition_modes'] = modes
+    if not p.get('models') or len(set(p['models'])) != len(p['models']) or not set(p['models']) <= {'signal','hrf_trial','hrf_pitch'}:
+        raise ValueError('Select unique signal, hrf_trial and/or hrf_pitch models.')
+    if not p.get('configurations') or len(set(p['configurations'])) != len(p['configurations']) or not set(p['configurations']) <= set(SETUPS):
+        raise ValueError(f'Configurations must be unique selections from {SETUPS}.')
+    for key in ('n_components','feature_chunk','preview_voxels'):
+        if key in p and (isinstance(p[key],bool) or not isinstance(p[key],int) or p[key]<1):
             raise ValueError(f'{key} must be a positive integer.')
-    if cfg['analysis'] == 'vs5_fMRI_activity':
-        modalities = p.get('reference_modalities', [])
-        if not modalities or not set(modalities) <= {'ieeg', 'meg'} or len(set(modalities)) != len(modalities):
-            raise ValueError('Select unique activity reference modalities: ieeg and/or meg.')
+    import math
+    if 'max_gram_gib' in p and (not math.isfinite(p['max_gram_gib']) or p['max_gram_gib']<=0):
+        raise ValueError('max_gram_gib must be positive and finite.')
+    if cfg['analysis']=='vs5_fMRI_prep':
+        prep=p['preparation']
+        for value in (prep['window_seconds'],prep['hrf']['dt_seconds'],prep['hrf']['duration_seconds'],prep['hrf']['delay_seconds'],prep['hrf']['dispersion_seconds']):
+            if not math.isfinite(value) or value<=0:raise ValueError('Window and HRF parameters must be positive and finite.')
+        if not math.isfinite(prep['ridge_alpha']) or prep['ridge_alpha']<0:raise ValueError('ridge_alpha must be finite and nonnegative.')
+        offsets=prep['pitch_offsets_seconds']
+        if not offsets or any(not math.isfinite(v) or v<0 for v in offsets) or any(b<=a for a,b in zip(offsets,offsets[1:])):
+            raise ValueError('Pitch offsets must be nonnegative and strictly increasing.')
+        if prep['trial_event_model'] not in ('duration','impulse') or prep['hrf']['model'] not in ('gamma','spm'):
+            raise ValueError('Invalid event model or HRF.')
+        if not math.isfinite(prep['acquisition_time_offset_seconds']):raise ValueError('Invalid acquisition offset.')
+        if not isinstance(prep['registration_chunk_frames'],int) or prep['registration_chunk_frames']<1:
+            raise ValueError('registration_chunk_frames must be positive.')
+        if p['lag_step_seconds'] is not None and (not math.isfinite(p['lag_step_seconds']) or p['lag_step_seconds']<=0):
+            raise ValueError('lag_step_seconds must be positive or null.')
     return cfg
 
 
@@ -174,8 +170,9 @@ def check_fmri_inputs(cfg, pairing):
     """Inspect the complete selected cohort without opening recordings or changing it."""
     import pandas as pd
     from vs0_utils_load_and_config import read_matched_pairs
-    if cfg['analysis'] != 'vs5_fMRI_construct':
-        cfg = read_config(cfg['parameters']['construction_config'])
+    while cfg['analysis'] != 'vs5_fMRI_prep':
+        key = 'construction_config' if cfg['analysis']=='vs5_fMRI_pca' else 'preparation_config'
+        cfg = read_config(cfg['parameters'][key])
     p = cfg['parameters']
     pairs = read_matched_pairs(pairing_files(cfg, pairing)[0])
     correspondence = subject_correspondence(pairs, p['fmri'].get('subject_map_csv'))

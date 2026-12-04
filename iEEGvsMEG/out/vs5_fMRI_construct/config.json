@@ -1,10 +1,19 @@
 {
   "command": "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_construct/config.json",
-  "schema_version": 1,
+  "schema_version": 2,
   "analysis": "vs5_fMRI_construct",
   "pairings": "match",
   "parameters": {
-    "condition_mode": "average",
+    "pairing_dir": "{OUT}/vs0_pairs",
+    "models": [
+      "signal",
+      "hrf_trial",
+      "hrf_pitch"
+    ],
+    "condition_modes": [
+      "average",
+      "concatenate"
+    ],
     "configurations": [
       "full_average",
       "full_concatenated",
@@ -12,46 +21,8 @@
       "paired_coverage",
       "random_control"
     ],
-    "pairing_dir": "{OUT}/vs0_pairs",
-    "block_scaling": true,
-    "n_components": 10,
-    "feature_chunk": 4096,
-    "max_gram_gib": 2.0,
+    "preparation_config": "{OUT}/vs5_fMRI_prep/config.json",
     "seed": 2026,
-    "data": {
-      "meg_dir": "/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/after_maxfilter_v2/Source_LBPD/Block_3/Beam_abs_0_sens_1_freq_broadband_invers_5",
-      "ieeg_dir": "{ROOT}/ieeg_shortWOBS_fs250",
-      "project_path": "/users/barbara/Desktop/MINDLAB2021_MEG-TempSeqAges/scratch/learning_bach_iEEG",
-      "metadata_csv": null,
-      "meg_coordinate_unit": "m",
-      "ieeg_coordinate_unit": "mm",
-      "meg_scaling": "channel_zscore",
-      "ieeg_scaling": "none",
-      "ieeg_multiplier": 1000.0,
-      "sfreq": 250.0,
-      "conditions": [
-        1,
-        2
-      ],
-      "meg_tmin": null,
-      "meg_times_file": null,
-      "average_cache_dir": "{OUT}/vs1_construct/shared/meg_averages"
-    },
-    "atlas": {
-      "name": "AAL-SPM12",
-      "maps": null,
-      "labels": null
-    },
-    "fmri": {
-      "root": "/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/fMRI",
-      "reference": "/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/fMRI/MNI152_T1_2mm_brain.nii.gz",
-      "subject_map_csv": null,
-      "cache_dir": "{OUT}/vs5_fMRI_construct/shared/subjects",
-      "fir": {
-        "response_window_seconds": 21.0,
-        "max_design_condition_number": 1000000.0,
-        "feature_chunk": 4096
-      }
-    }
+    "cache_dir": "{OUT}/vs5_fMRI_construct/shared/mappings"
   }
 }

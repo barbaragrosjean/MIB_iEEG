@@ -43,10 +43,10 @@ def read_config(path):
         return v
     config=expand(json.loads(path.read_text()))
     if config.get('analysis') not in (*ANALYSES,'vs0_pairs'):raise ValueError(f'{path}: unknown analysis')
-    if config.get('schema_version') != 1:raise ValueError(f'{path}: unsupported config schema')
     if config['analysis'] in FMRI_ANALYSES:
         from vs5_0_utils_config import read_config as read_fmri_config
         return read_fmri_config(path)
+    if config.get('schema_version') != 1:raise ValueError(f'{path}: unsupported config schema')
     return config
 
 
@@ -88,7 +88,7 @@ def specificity_config(out_root, pairing):
 
 def required_analyses(analysis):
     if analysis in FMRI_ANALYSES:
-        return [] if analysis in ('vs5_fMRI_construct','vs5_fMRI_joint','vs5_fMRI_models') else ['vs5_fMRI_construct']
+        return {'vs5_fMRI_prep': [], 'vs5_fMRI_construct': ['vs5_fMRI_prep'], 'vs5_fMRI_pca': ['vs5_fMRI_construct'], 'vs5_fMRI_joint': []}[analysis]
     if analysis in ('vs1_construct','vs4_decoding'):return []
     if analysis in (*COVERAGE,'vs1_channel_space','vs2_cov_models','vs2_plssvd_fit','vs3_subspace','vs3_weight_stability','vs3_weights'):
         return ['vs1_construct']
@@ -465,6 +465,7 @@ def main(argv=None):
         forwarded=['--config',str(args.config),'--check-inputs']
         if args.pairing is not None:forwarded += ['--pairing',*args.pairing]
         return fmri_main(forwarded)
+    fmri_session=set()
     jobs=plan(args.config,args.pairing)
     if args.dry_run:print(json.dumps(jobs,indent=2));return
     if jobs[0]['analysis']=='vs0_pairs':
@@ -473,7 +474,7 @@ def main(argv=None):
         return
     for job in jobs:
         print(f"Running {job['analysis']} / {job['pairing']}",flush=True)
-        print(run_analysis(args.config,job['pairing'],recompute=args.recompute),flush=True)
+        print(run_analysis(args.config,job['pairing'],recompute=args.recompute,fmri_session=fmri_session),flush=True)
 
 
 
@@ -525,14 +526,14 @@ def file_lock(path):
         finally:fcntl.flock(stream,fcntl.LOCK_UN)
 
 
-def run_analysis(config_path,pairing,*,recompute=False):
+def run_analysis(config_path,pairing,*,recompute=False,fmri_session=None):
     path=Path(config_path).resolve()
     if pairing not in PAIRING_IDS:raise ValueError('Unknown pairing')
     if read_config(path)['analysis'] in FMRI_ANALYSES:
         # The fMRI implementation owns its manifests, dependency preparation,
         # and lock. Dispatch before acquiring the same lock here.
         from vs5_0_run_fmri import run as run_fmri
-        return run_fmri(path,pairing,recompute=recompute)
+        return run_fmri(path,pairing,recompute=recompute,session=fmri_session)
     with file_lock(path.parent/f'.{pairing}.lock'):
         return _run_analysis(path,pairing,recompute=recompute)
 
