@@ -10,7 +10,8 @@ import pandas as pd
 from vs5_0_utils_config import (read_config, file_record, fingerprint, verify_manifest,
     write_manifest, require_fmri_inputs, pairing_files)
 from vs5_fMRI_prep import prepare_subject, lag_grid, balanced_trials, materialize_windows
-from vs5_fMRI_construct import construct_mappings, feature_chunks
+from vs5_fMRI_construct import (construct_mappings, feature_chunks, construct_electrophysiology,
+                                 electrode_loadings, save_configuration_comparisons)
 from vs5_fMRI_pca import fit_pca
 from vs5_1_utils_analysis import atlas_metadata
 
@@ -127,6 +128,7 @@ def construct(cfg,pairing,folder,parent,recompute=False):
     if not atlas.get('maps'):
         from nilearn.datasets import fetch_atlas_aal
         inputs.append(file_record(fetch_atlas_aal(version='SPM12').maps))
+    inputs+=construct_electrophysiology(cfg,pairing,folder,prep_cfg,caches,selections,first['lags'],ordered)
     return inputs,'complete'
 
 
@@ -153,7 +155,7 @@ def pca(cfg,pairing,folder,parent,recompute=False,session=None):
                 computational=dict(model=model,kind=kind,mode=mode,caches={s:json.loads((caches[s]/'manifest.json').read_text())['signature'] for s in subjects},
                     trials={s:{c:selections[s][c].tolist() for c in ('old','new')} for s in subjects},
                     mapping={k:array_record(v) for k,v in mapping.items()},features=text_digest(metadata.to_csv(index=False)),
-                    n_components=p['n_components'],block_scaling=p['block_scaling'],code=[r['sha256'] for r in code_inputs()])
+                    n_components=p['n_components'],comparison_components=p.get('comparison_components',10),block_scaling=p['block_scaling'],code=[r['sha256'] for r in code_inputs()])
                 signature=fingerprint(computational);shared=Path(p['cache_dir'])/signature
                 latest=shared/'latest.json';reuse=None
                 with lock(shared/'.lock'):
@@ -206,6 +208,10 @@ def pca(cfg,pairing,folder,parent,recompute=False,session=None):
                                 print(f'PCA {model} / {kind} / {mode}',flush=True)
                                 fit_pca(result,chunks,model,lags,count,params)
                                 metadata.to_csv(result/'features.csv',index=False)
+                                electrodes=pd.read_csv(parent/'electrodes.csv',dtype={'ieeg_subject':str})
+                                correspondence=pd.read_csv(parent/'participants.csv',dtype=str)
+                                sampled=electrode_loadings(np.load(result/'weights.npy',mmap_mode='r'),metadata,electrodes,correspondence,kind)
+                                np.save(result/'electrode_weights.npy',sampled.astype(np.float32))
                                 (result/'configuration.json').write_text(json.dumps(dict(model=model,configuration=kind,condition_mode=mode,trial_identity_matched=False),indent=2))
                                 write_manifest(result,dict(signature=signature,inputs=[],computation=computational))
                                 result.rename(target)
@@ -216,7 +222,9 @@ def pca(cfg,pairing,folder,parent,recompute=False,session=None):
         if preview_file.exists():
             preview_rows.append(dict(model=model,file=str(preview_file)))
             inputs.append(file_record(preview_file))
-    pd.DataFrame(index).to_csv(folder/'pca_index.csv',index=False)
+    result_index=pd.DataFrame(index)
+    result_index.to_csv(folder/'pca_index.csv',index=False)
+    save_configuration_comparisons(result_index,folder,range(1,p.get('comparison_components',10)+1))
     pd.DataFrame(preview_rows).to_csv(folder/'preview_index.csv',index=False)
     (folder/'interpretation.json').write_text(json.dumps(dict(condition_modes=p['condition_modes'],models=p['models'],
         subject_axis='features for full_concatenated; spatial averaging/sampling for other constructions',

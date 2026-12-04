@@ -22,7 +22,7 @@ def read_config(path):
             return {key: expand(item) for key, item in value.items()}
         return value
     cfg = expand(json.loads(path.read_text()))
-    path_keys = {'construction_config', 'preparation_config', 'temporary_dir', 'pairing_dir', 'root', 'reference', 'cache_dir',
+    path_keys = {'construction_config', 'data_config', 'preparation_config', 'temporary_dir', 'pairing_dir', 'root', 'reference', 'cache_dir',
                  'subject_map_csv', 'meg_dir', 'ieeg_dir', 'project_path', 'metadata_csv',
                  'meg_times_file', 'average_cache_dir', 'maps', 'labels'}
     def resolve_paths(value):
@@ -52,12 +52,19 @@ def read_config(path):
         raise ValueError('Select unique signal, hrf_trial and/or hrf_pitch models.')
     if not p.get('configurations') or len(set(p['configurations'])) != len(p['configurations']) or not set(p['configurations']) <= set(SETUPS):
         raise ValueError(f'Configurations must be unique selections from {SETUPS}.')
-    for key in ('n_components','feature_chunk','preview_voxels'):
+    for key in ('n_components','feature_chunk','preview_voxels','comparison_components'):
         if key in p and (isinstance(p[key],bool) or not isinstance(p[key],int) or p[key]<1):
             raise ValueError(f'{key} must be a positive integer.')
     import math
     if 'max_gram_gib' in p and (not math.isfinite(p['max_gram_gib']) or p['max_gram_gib']<=0):
         raise ValueError('max_gram_gib must be positive and finite.')
+    if cfg['analysis']=='vs5_fMRI_construct':
+        e=p.get('electrophysiology',{})
+        if e.get('enabled',False):
+            if not math.isfinite(e['pitch_window_seconds']) or e['pitch_window_seconds']<=0:raise ValueError('Pitch amplitude window must be positive.')
+            if e['representation'] not in ('signed_evoked','absolute_evoked','squared_evoked'):raise ValueError('Invalid evoked representation.')
+            for key in ('n_components','feature_chunk'):
+                if isinstance(e[key],bool) or not isinstance(e[key],int) or e[key]<1:raise ValueError(f'Invalid electrophysiology {key}.')
     if cfg['analysis']=='vs5_fMRI_prep':
         prep=p['preparation']
         for value in (prep['window_seconds'],prep['hrf']['dt_seconds'],prep['hrf']['duration_seconds'],prep['hrf']['delay_seconds'],prep['hrf']['dispersion_seconds']):

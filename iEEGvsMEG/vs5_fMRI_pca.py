@@ -31,12 +31,17 @@ def fit_pca(folder, chunks, model, lags, n_trials, params):
         raise ValueError(f'{model}: no nonzero components.')
     if k < params['n_components']:
         warnings.warn(f'{model}: only {k} supported components.')
+    u_all=u
     singular = np.sqrt(eigenvalues[:k]); u=u[:,:k]
     scores = u*singular
     weights = np.lib.format.open_memmap(folder/'weights.npy', mode='w+', dtype=np.float32,shape=(n_features,k))
     means = np.lib.format.open_memmap(folder/'feature_means.npy', mode='w+', dtype=np.float64, shape=(n_features,))
+    snr = np.full((2,n_features),np.nan,dtype=np.float32)
     conditions = np.zeros((2,n_trials,len(lags),k))
     for start,stop,x,old,new in chunks():
+        from vs5_fMRI_construct import trial_snr
+        ratio,signal,noise = trial_snr(np.stack([old,new]))
+        snr[:,start:stop]=ratio
         mean = x.mean(axis=0)
         means[start:stop] = mean
         x -= mean
@@ -57,9 +62,11 @@ def fit_pca(folder, chunks, model, lags, n_trials, params):
     for start in range(0,n_features,params['feature_chunk']):
         weights[start:start+params['feature_chunk']] *= signs
     weights.flush(); means.flush()
+    np.savez_compressed(folder/'snr.npz',snr=snr,condition_labels=['old','new'],n_trials=n_trials,definition='Var_l(mean_r B) / mean_l Var_r B; ddof=1; not noise-bias corrected')
+    comparison_k=min(params.get('comparison_components',10),rank)
     np.savez_compressed(folder/'pca.npz', scores=scores*signs, condition_scores=conditions*signs,
                         condition_mean_scores=conditions.mean(axis=1)*signs, condition_labels=['old','new'],
-                        lags=lags, explained_variance_ratio=eigenvalues[:k]/(total*scale**2),
+                        lags=lags, comparison_basis=u_all[:,:comparison_k], spectrum=eigenvalues/(n-1), explained_variance_ratio=eigenvalues[:k]/(total*scale**2),
                         explained_variance=eigenvalues[:k]/(n-1), dataset_scale=scale,
                         n_features=n_features,n_observations=n,n_trials_per_condition=n_trials,
                         condition_mode=mode, rank=rank,

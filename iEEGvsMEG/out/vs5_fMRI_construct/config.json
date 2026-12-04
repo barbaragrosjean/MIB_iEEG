@@ -23,6 +23,14 @@
     ],
     "preparation_config": "{OUT}/vs5_fMRI_prep/config.json",
     "seed": 2026,
-    "cache_dir": "{OUT}/vs5_fMRI_construct/shared/mappings"
+    "cache_dir": "{OUT}/vs5_fMRI_construct/shared/mappings",
+    "electrophysiology": {
+      "enabled": true,
+      "data_config": "{OUT}/vs1_construct/config.json",
+      "representation": "signed_evoked",
+      "pitch_window_seconds": 0.35,
+      "n_components": 5,
+      "feature_chunk": 2048
+    }
   }
 }

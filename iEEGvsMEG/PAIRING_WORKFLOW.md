@@ -169,7 +169,8 @@ content-keyed files and hard links (symlinks across filesystems).
 Only spatial instructions, feature metadata, atlas labels, distances, participant
 correspondence and retained-trial indices are saved. No full constructed signal
 matrix is written. Electrode coordinates come from the existing pairing CSVs;
-MEG/iEEG signal files are not loaded by this fMRI pipeline. Per-contributor atlas
+The optional electrophysiology comparison (enabled by default) also loads the
+paired MEG/iEEG condition averages using the existing vs1 data configuration. Per-contributor atlas
 regions are retained even for spatial averages.
 
 For every construction/model, OLD and NEW trials are ordered chronologically and
@@ -215,9 +216,9 @@ large weights. Small preparation previews are also shared. Copy the complete
 
 `vs5_fMRI_coverage_visualization.ipynb`, `vs5_fMRI_pca.ipynb`, and
 `vs5_fMRI_models.ipynb` visualize the same active pipeline. Plotting is inline,
-with no function definitions or imported plotting helpers. These notebooks are
-fMRI-only; old cross-modality outputs remain on disk but are not consumed by this
-refactored pipeline.
+with no function definitions or imported plotting helpers. The model-evaluation notebook additionally reads matched electrophysiological
+proxies constructed by the active pipeline; it does not depend on old cross-modality
+result folders.
 
 ### Fixed-fold PLSSVD temporal nulls
 
@@ -226,3 +227,56 @@ refactored pipeline.
 The fit folders retain `none/iteration_000` and `<null>/iteration_000` through `iteration_099`. Metadata records the actual iteration counts, the CV design, and the requested null count. Comparison tables keep the single observed result once; they broadcast it only when calculating null-minus-observed differences. Full split audits must agree before comparison. Legacy repeated-CV output remains supported with `cv_design: "repeated"` and `n_iterations`. Resuming with changed design/options is rejected; old fit outputs require explicit recomputation, followed by evaluation, PCA, permutation comparison, and selection.
 
 Component selection uses `selection_rule: "fixed_null_quantile"`: retain the leading rank prefix whose observed held-out fold-mean signed covariance strictly exceeds the per-rank 95th null percentile, floored at zero. The displayed exceedance fraction is diagnostic, not the former repeated-split support rule. Selection is descriptive and has no multiple-comparison correction. The evaluation notebook retains match/order/random modes, distinguishes fold SD from pairing SD/SEM, and labels unavailable within-fold PCA SD for the sole observed fit.
+
+### Model-evaluation notebook and matched electrophysiology
+
+`vs5_fMRI_models.ipynb` contains three inline plotting sections. Controls select
+`PARTICIPANT_CONFIGURATION` (default `full_average`), `CONFIGURATION_MODEL`
+(`0to7`, `HRF`, `HRF_pitch`), `CONDITION_MODE`, and an optional independent
+`HEATMAP_MODEL`. The first section shows OLD/NEW projections into each fitted PCA,
+thresholded maps and feature-level trial-reproducibility SNR. The second shows
+three coverage montages and the same three manipulation comparisons as vs1 MEG.
+Available random associations are summarized with mean and SD; these are dependent
+associations, not independent participant samples. A single association has no SD
+band. Unsupported component counts are marked rather than silently truncated.
+
+SNR is `Var_l(mean_r B) / mean_l Var_r(B)`, separately by OLD/NEW and feature,
+using `ddof=1`. It is not noise-bias corrected or multiplied by trial count.
+Undefined zero-noise or single-trial ratios are NaN. The notebook plots positive
+finite ratios in dB (`10 log10`) and reports excluded feature counts. This is a
+model-dependent reproducibility diagnostic; HRF constraints can inflate it.
+`snr.npz` stores ratios only, rather than duplicate signal/noise volumes.
+
+Diagnostic functions are in `vs5_fMRI_construct.py`. SNR and full comparison
+spectra are accumulated during the existing PCA passes, avoiding another read of
+all trial windows. `comparison_components` controls the saved temporal comparison
+basis (default 10); spatial PCA weights still follow `n_components` (default 5).
+`configuration_summary.csv`, `configuration_spectra.csv` and
+`configuration_metrics.csv` are written automatically with each PCA analysis.
+
+`electrophysiology` in the construct configuration enables matched iEEG/MEG
+proxies, with paths/preprocessing taken from `data_config` (default vs1_construct).
+MEG uses the authoritative saved vs0 spatial mappings for the same configurations;
+iEEG retains its electrodes. The construction stage writes compact
+`electrophysiology_index.csv` and relative `.npz` files containing projected
+condition trajectories and electrode-sampled weights, not full source arrays.
+The default signal representation is signed evoked activity, not a power envelope.
+
+For `0to7`, the observed pitch-sequence epoch is HRF-convolved and sampled at the
+BOLD lags. Only requested convolution samples are evaluated, avoiding long dense
+convolutions per source. For `HRF`, one mean evoked amplitude over the sequence
+multiplies the mean condition-specific fMRI trial template. For `HRF_pitch`, five
+mean evoked amplitudes in provisional 0.35-s pitch windows multiply the shifted
+HRF templates. Those windows are amplitude-estimation intervals, not a claim
+about verified acoustic durations. Short epochs are never padded to create a
+measured seven-second electrophysiological signal.
+
+Heatmaps report signed Pearson r of (1) condition-average projected trajectories
+on identical BOLD lags, averaging or stacking conditions according to the fit;
+and (2) loadings sampled on the same ordered electrodes. Whole-brain feature
+concatenation samples each electrode owner's paired participant in both modalities.
+No cross-modality trial identity is assumed. The common HRF, particularly one
+fixed trial HRF, can impose high temporal correlations. These are exploratory
+shape similarities, with arbitrary component signs and no significance tests.
+Rerun the PCA command with `--recompute` after updating to generate these outputs;
+its construct dependency creates the electrophysiology proxies automatically.

@@ -28,6 +28,7 @@
     "feature_chunk": 2048,
     "max_gram_gib": 2.0,
     "block_scaling": true,
-    "preview_voxels": 16
+    "preview_voxels": 16,
+    "comparison_components": 10
   }
 }
