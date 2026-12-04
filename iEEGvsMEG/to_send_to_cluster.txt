@@ -42,7 +42,8 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --conf
 # vs4:
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs4_decoding/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
-# vs5: PCA runs prep -> construct automatically, for all models/configurations/condition modes.
+# vs5: 
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_prep/config.json" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
 
