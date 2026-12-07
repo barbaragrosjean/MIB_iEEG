@@ -99,126 +99,101 @@ For vs1, use `vs1_coverage_visualization.ipynb` and select `MODE` (`match`, `ord
 
 `tests/test_pairing_workflow.py` uses synthetic recordings and local atlas-label stubs. It exercises all analysis types, nearest-source ties, unequal behavioral denominators, explicit participant/source correspondence, analysis execution with nearest-source matching disabled, saved-association stability comparisons, PLSSVD output routing, and actual PCA runs for all 22 pairings. Full cluster validation still requires the real inputs. Packages include NumPy, pandas, SciPy, scikit-learn, Matplotlib, nilearn, nibabel, openpyxl, and mat73 for MATLAB v7.3 files.
 
-## vs5 fMRI: shared preparation -> construction -> PCA
+## vs5 fMRI: participant OLS → group PCA → controls
 
-All active stages use schema version 2. Old FIR-based results are historical and
-are never interpreted as the new trial-window representation. Existing output
-folders are archived when rebuilt with `--recompute`. The activity stage and its
-submission command have been removed. The three-modality joint stage remains an
-unimplemented placeholder.
-
-Run the complete pipeline for any selected pairing(s):
+The active schema is **3**. Each stage has its own `out/<analysis>/config.json`.
+The default participant lists are `match`, `order`, and `random_001`.
 
 ```bash
-python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing match --recompute
-python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --pairing all --recompute
+python -u iEEGvsMEG/vs5_fMRI_BOLD_estimation.py --config iEEGvsMEG/out/vs5_fMRI_BOLD_estimation/config.json
+python -u iEEGvsMEG/vs5_fMRI_pca.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json
+python -u iEEGvsMEG/vs5_fMRI_ctrl.py --config iEEGvsMEG/out/vs5_fMRI_ctrl/config.json
 ```
 
-The PCA runner automatically prepares participants and constructs spatial
-mappings. Use `--dry-run` to list selections or `--check-inputs` to inspect cohort
-availability without computing. A missing participant stops the pipeline; no
-replacement or cohort reduction is performed. Numeric MEG identities map to the
-same fMRI participant; an explicit verified subject-map CSV is also supported.
+Controls automatically prepare their dependencies. The existing
+`vs0_run_analysis.py --config ...` entry point also supports these configurations.
+`--pairing match order random_001` overrides the selection; `--pairing all` means
+these three lists for vs5. `--dry-run` prints the plan without data access;
+`--check-inputs` reports missing recordings without changing the cohort.
+`--recompute` rebuilds the selected stage and archives previous output. Rebuilding
+downstream stages reuses unchanged participant estimates. Use `--recompute` on the
+BOLD estimation stage explicitly to refit participants; each shared subject is
+refitted at most once per invocation.
 
-### Preparation (`vs5_fMRI_prep.py`)
+### Participant estimation
 
-`out/vs5_fMRI_prep/config.json` controls source paths, MNI reference, atlas,
-three preparation models, fixed HRF shape, nuisance handling, and sampling.
+`vs5_fMRI_BOLD_estimation.py` fits one coefficient per trial with a fixed
+single-gamma HRF at first-pitch onset and OLS. The default event model is an
+impulse; `event_model: duration` instead convolves the HRF with each recorded event
+duration. The gamma parameters are mean 6 s and SD 3 s, giving an impulse peak at
+4.5 s. HRFs are truncated at 32 s and normalized to unit peak. There are no
+pitch-specific coefficients, ridge penalties, FIR stages, or condition averaging.
 
-* `signal`: measured BOLD from each task onset in the half-open interval `[0,7)` s.
-  Linear interpolation is used without extrapolation; incomplete sampled windows
-  are excluded. Whole-run voxel means are subtracted if configured. No additional
-  nuisance regression is applied to measured windows.
-* `hrf_trial`: one fixed HRF convolved with the timing-file event duration per trial
-  (or a configurable impulse). Trial amplitudes are fitted jointly over the run.
-* `hrf_pitch`: five fixed impulse HRFs per trial, with provisional offsets 0,
-  0.35, 0.70, 1.05, and 1.40 s. Acoustic pitch durations are not assumed.
+The input is FEAT's `filtered_func_data.nii.gz`. Task and nuisance columns receive
+the logged FEAT high-pass filter. Nuisance includes motion, its first differences,
+and an intercept. If `Q` spans those columns, both data and task design use the
+same projection: `Y_clean = (I-QQ.T)Y`, `D = (I-QQ.T)D_filtered`.
+OLS fits `B = pinv(D) Y_clean` after checking normalized task-design rank,
+conditioning, and residual degrees of freedom. Unidentifiable trials stop the
+analysis; no trials are silently dropped and no regularization is substituted.
+There is no temporal prewhitening or inferential GLM testing.
 
-HRF fits use motion, motion derivatives and an intercept as unpenalized nuisance
-terms. Designs receive the logged FEAT high-pass filter. The configurable ridge
-penalty acts on unit-L2 nuisance-residualized task columns; its default 0.1 is a
-numerical choice, not a validated optimum. There is no AR prewhitening or
-inferential GLM interpretation. Diagnostics report rank, conditioning, effective
-degrees of freedom and descriptive in-sample fit.
+The default units are percent signal change relative to the positive native run
+mean, calculated before nuisance projection. Set `signal_units: input` for data
+already expressed in appropriate units. Native beta maps and nuisance-adjusted
+recordings receive the same existing FEAT-to-MNI transform. Anatomical registration
+still requires visual inspection. No additional spatial smoothing is applied.
 
-Participant caches save MNI amplitudes, response templates, events, interpolation
-indices, and spatial metadata. They do not save reconstructed or measured trial
-windows. HRF reconstructions include only the target event, excluding neighboring
-trials and nuisance components. Raw windows retain those contributions. At the
-explicit default lag step of 1.4 s, the samples are 0, 1.4, 2.8, 4.2, 5.6 s. The
-7-s window does not cover the full BOLD tail.
+Content-keyed participant caches live under
+`out/vs5_fMRI_BOLD_estimation/shared/subjects/<subject>/<signature>/` and are shared
+across cohorts. They save `betas.npy` (trials × voxels), `clean.npy` (scans × voxels),
+`design.npy`, the raw and filtered designs, event identities, frame times, atlas
+labels, mean OLD/NEW beta maps, and design diagnostics. The complete task signal is
+`design.npy @ betas.npy`; its residual is `clean.npy - design.npy @ betas.npy`.
+This avoids storing duplicate full recordings. The gamma shape is assumed, not
+estimated. Task effects not represented by this design remain in residuals.
+Cohort `subjects.csv` files point to these shared caches; preserve shared folders
+and references when transferring outputs. Input/settings changes require matching
+new estimates; old schema-2 outputs are never reused.
 
-Preparation caches are keyed by participant inputs/settings and code, independently
-of condition mode and pairing. Valid expensive participant preparations are reused
-even when downstream stages are rebuilt with `--recompute`.
+### Group PCA
 
-### Construction (`vs5_fMRI_construct.py`)
+`vs5_fMRI_pca.py` stacks recordings as observations on the intersection of valid
+MNI voxels, retaining all trial amplitudes. Trial order is not aligned across
+participants. Each participant/voxel is temporally centered separately. The default
+`equal_participant` weighting fits the average participant covariance by multiplying
+each centered recording by `1/sqrt(n_scans-1)`; `equal_observation` uses unweighted
+observations. Voxels are not variance-standardized. The scalable linear-operator
+SVD avoids a full concatenated recording or quadratic observation-Gram matrix.
 
-`out/vs5_fMRI_construct/config.json` selects the five spatial constructions:
+Each `out/vs5_fMRI_pca/<pairing>/` saves unit-length spatial `weights.npy`,
+unweighted continuous `scores.npy`, `condition_scores.npy`, per-participant feature
+means, trial component amplitudes, mean condition beta maps, recording boundaries,
+common feature metadata, and the retained spectrum. OLD/NEW contributions are
+additive: their sum plus `subject_score_offsets` reproduces centered total scores.
+Explained variance uses the fitted participant weighting. `rank_upper_bound` is a
+bound derived from the participant designs, not an estimated network count or a
+full numerical-rank calculation. Signs are arbitrary. A group basis alone does not
+establish statistical independence or consistent expression in every participant.
 
-| Configuration | Construction |
-| --- | --- |
-| `full_concatenated` | All participant voxel features concatenated |
-| `full_average` | Participant mean over common MNI voxels |
-| `coverage_average` | Nearest valid voxel to each electrode in every participant, then participant mean |
-| `paired_coverage` | Nearest voxel in the fMRI participant paired with each electrode owner |
-| `random_control` | Seeded random voxels from the corresponding paired participant |
+### Controls and visualization
 
-Identical spatial instruction/feature tables are shared across pairings using
-content-keyed files and hard links (symlinks across filesystems).
-Only spatial instructions, feature metadata, atlas labels, distances, participant
-correspondence and retained-trial indices are saved. No full constructed signal
-matrix is written. Electrode coordinates come from the existing pairing CSVs;
-The optional electrophysiology comparison (enabled by default) also loads the
-paired MEG/iEEG condition averages using the existing vs1 data configuration. Per-contributor atlas
-regions are retained even for spatial averages.
+`vs5_fMRI_ctrl.py` fits PCA to nuisance-adjusted measured BOLD with no task
+reconstruction/subtraction, using exactly the task PCA cohort, voxels, centering,
+and participant weights. It saves spatial subspace overlap and directional captured
+variance fractions. Component ranks/signs are not matched across representations.
+Event-aligned measured, fitted and residual ROI means are saved separately by
+participant and condition over the configurable interval (default `[-2.8,21)` s,
+1.4-s sampling). Boundary-incomplete epochs are audited, not extrapolated. These
+are in-sample descriptive diagnostics; ROI averaging can cancel opposing effects,
+overlapping epochs are dependent, and flat residuals do not validate the HRF.
 
-For every construction/model, OLD and NEW trials are ordered chronologically and
-truncated to `R = min(subject, condition) trial_count` over the selected cohort.
-Let `B[s,c,r,l,v]` denote participant, condition, ordinal trial, lag and voxel.
-With `condition_modes=["average"]`, the fitting block is
-`X_s[(r,l),v] = (B[s,OLD,r,l,v] + B[s,NEW,r,l,v])/2`.
-With `["concatenate"]`, it is `X_s[(c,r,l),v] = B[s,c,r,l,v]`.
-With both modes listed, both are fitted separately. Trial rank across participants
-is not verified stimulus correspondence. The full-concatenated participant axis
-is features, not observations. Preparation itself never averages away conditions.
-
-### PCA (`vs5_fMRI_pca.py`)
-
-`out/vs5_fMRI_pca/config.json` selects models, spatial configurations, condition
-modes, component count, chunk size and memory budget. The defaults request all
-3 x 5 x 2 combinations, with the first five supported components.
-
-Features are centered over the fitting observations, without voxel-wise variance
-standardization. Optional scaling applies one scalar to the complete dataset.
-Both conditions are projected with the fitted feature means, scale and basis.
-The exact observation-Gram method enforces `max_gram_gib`; observation counts are
-`R*L` or `2*R*L`. This still has quadratic memory and potentially substantial
-computation for many trials.
-
-Only one model's trial-window arrays are materialized at a time in temporary disk
-storage, reused across configurations/modes, and removed after fitting. Set
-`temporary_dir` to cluster scratch storage if the system temporary directory has
-insufficient space. The source run is loaded once per participant preparation or
-raw-window materialization; regression and spatial construction use voxel chunks.
-
-Final results are shared by content, not pairing name. Equivalent whole-brain or
-coverage-average inputs reuse PCA fits across pairings; pair-dependent mappings
-produce distinct fits. `--recompute` forces each distinct PCA once per invocation,
-while later equivalent pairings reuse it. Immutable result generations preserve
-previous references and permit review of earlier results.
-
-Each shared fit saves `pca.npz` (scores, OLD/NEW projections, variance and rank),
-`weights.npy`, `feature_means.npy`, `features.csv`, configuration and manifest.
-Pairing-specific `pca_index.csv` files point to those shared fits without copying
-large weights. Small preparation previews are also shared. Copy the complete
-`shared/` folders with results; the index files alone do not contain PCA arrays.
-
-`vs5_fMRI_coverage_visualization.ipynb`, `vs5_fMRI_pca.ipynb`, and
-`vs5_fMRI_models.ipynb` visualize the same active pipeline. Plotting is inline,
-with no function definitions or imported plotting helpers. The model-evaluation notebook additionally reads matched electrophysiological
-proxies constructed by the active pipeline; it does not depend on old cross-modality
-result folders.
+`vs5_fMRI_coverage_visualization.ipynb` is the sole active vs5 notebook. Select
+`GROUP` at the top. Its three sections show HRF/design/residual controls and PCA
+comparisons; participant OLD/NEW coefficient maps and bilateral ROI heatmaps; and
+complete recording component scores plus spatial weights. All figures are coded
+inline in the notebook. The old implementation and obsolete tests are preserved
+in `OLD/vs5_before_ols/` as historical material.
 
 ### Fixed-fold PLSSVD temporal nulls
 
@@ -227,56 +202,3 @@ result folders.
 The fit folders retain `none/iteration_000` and `<null>/iteration_000` through `iteration_099`. Metadata records the actual iteration counts, the CV design, and the requested null count. Comparison tables keep the single observed result once; they broadcast it only when calculating null-minus-observed differences. Full split audits must agree before comparison. Legacy repeated-CV output remains supported with `cv_design: "repeated"` and `n_iterations`. Resuming with changed design/options is rejected; old fit outputs require explicit recomputation, followed by evaluation, PCA, permutation comparison, and selection.
 
 Component selection uses `selection_rule: "fixed_null_quantile"`: retain the leading rank prefix whose observed held-out fold-mean signed covariance strictly exceeds the per-rank 95th null percentile, floored at zero. The displayed exceedance fraction is diagnostic, not the former repeated-split support rule. Selection is descriptive and has no multiple-comparison correction. The evaluation notebook retains match/order/random modes, distinguishes fold SD from pairing SD/SEM, and labels unavailable within-fold PCA SD for the sole observed fit.
-
-### Model-evaluation notebook and matched electrophysiology
-
-`vs5_fMRI_models.ipynb` contains three inline plotting sections. Controls select
-`PARTICIPANT_CONFIGURATION` (default `full_average`), `CONFIGURATION_MODEL`
-(`0to7`, `HRF`, `HRF_pitch`), `CONDITION_MODE`, and an optional independent
-`HEATMAP_MODEL`. The first section shows OLD/NEW projections into each fitted PCA,
-thresholded maps and feature-level trial-reproducibility SNR. The second shows
-three coverage montages and the same three manipulation comparisons as vs1 MEG.
-Available random associations are summarized with mean and SD; these are dependent
-associations, not independent participant samples. A single association has no SD
-band. Unsupported component counts are marked rather than silently truncated.
-
-SNR is `Var_l(mean_r B) / mean_l Var_r(B)`, separately by OLD/NEW and feature,
-using `ddof=1`. It is not noise-bias corrected or multiplied by trial count.
-Undefined zero-noise or single-trial ratios are NaN. The notebook plots positive
-finite ratios in dB (`10 log10`) and reports excluded feature counts. This is a
-model-dependent reproducibility diagnostic; HRF constraints can inflate it.
-`snr.npz` stores ratios only, rather than duplicate signal/noise volumes.
-
-Diagnostic functions are in `vs5_fMRI_construct.py`. SNR and full comparison
-spectra are accumulated during the existing PCA passes, avoiding another read of
-all trial windows. `comparison_components` controls the saved temporal comparison
-basis (default 10); spatial PCA weights still follow `n_components` (default 5).
-`configuration_summary.csv`, `configuration_spectra.csv` and
-`configuration_metrics.csv` are written automatically with each PCA analysis.
-
-`electrophysiology` in the construct configuration enables matched iEEG/MEG
-proxies, with paths/preprocessing taken from `data_config` (default vs1_construct).
-MEG uses the authoritative saved vs0 spatial mappings for the same configurations;
-iEEG retains its electrodes. The construction stage writes compact
-`electrophysiology_index.csv` and relative `.npz` files containing projected
-condition trajectories and electrode-sampled weights, not full source arrays.
-The default signal representation is signed evoked activity, not a power envelope.
-
-For `0to7`, the observed pitch-sequence epoch is HRF-convolved and sampled at the
-BOLD lags. Only requested convolution samples are evaluated, avoiding long dense
-convolutions per source. For `HRF`, one mean evoked amplitude over the sequence
-multiplies the mean condition-specific fMRI trial template. For `HRF_pitch`, five
-mean evoked amplitudes in provisional 0.35-s pitch windows multiply the shifted
-HRF templates. Those windows are amplitude-estimation intervals, not a claim
-about verified acoustic durations. Short epochs are never padded to create a
-measured seven-second electrophysiological signal.
-
-Heatmaps report signed Pearson r of (1) condition-average projected trajectories
-on identical BOLD lags, averaging or stacking conditions according to the fit;
-and (2) loadings sampled on the same ordered electrodes. Whole-brain feature
-concatenation samples each electrode owner's paired participant in both modalities.
-No cross-modality trial identity is assumed. The common HRF, particularly one
-fixed trial HRF, can impose high temporal correlations. These are exploratory
-shape similarities, with arbitrary component signs and no significance tests.
-Rerun the PCA command with `--recompute` after updating to generate these outputs;
-its construct dependency creates the electrophysiology proxies automatically.

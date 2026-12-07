@@ -1,0 +1,38 @@
+{
+  "command": "python -u iEEGvsMEG/vs5_fMRI_BOLD_estimation.py --config iEEGvsMEG/out/vs5_fMRI_BOLD_estimation/config.json",
+  "schema_version": 3,
+  "analysis": "vs5_fMRI_BOLD_estimation",
+  "pairings": [
+    "match",
+    "order",
+    "random_001"
+  ],
+  "parameters": {
+    "pairing_dir": "{OUT}/vs0_pairs",
+    "fmri": {
+      "root": "/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/fMRI",
+      "reference": "/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/fMRI/MNI152_T1_2mm_brain.nii.gz",
+      "subject_map_csv": null
+    },
+    "atlas": {
+      "name": "AAL-SPM12",
+      "maps": null,
+      "labels": null
+    },
+    "cache_dir": "{OUT}/vs5_fMRI_BOLD_estimation/shared/subjects",
+    "event_model": "impulse",
+    "hrf": {
+      "model": "gamma",
+      "dt_seconds": 0.01,
+      "duration_seconds": 32.0,
+      "delay_seconds": 6.0,
+      "dispersion_seconds": 3.0
+    },
+    "acquisition_time_offset_seconds": 0.0,
+    "signal_units": "percent_signal_change",
+    "max_design_condition_number": 100000000.0,
+    "min_residual_df": 20,
+    "feature_chunk": 2048,
+    "registration_chunk_frames": 16
+  }
+}

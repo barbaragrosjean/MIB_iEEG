@@ -1,7 +1,4 @@
-"""Subject-level FIR profiles in MNI space, derived from the inspection notebook.
-
-No plots or cross-modality temporal transformations are defined here.
-"""
+"""FEAT timing, registration, matched design filtering, and atlas metadata."""
 from pathlib import Path
 import json
 import re
@@ -127,16 +124,6 @@ def inspect_subject(fmri_root, subject, reference_file, params):
                              for token in ('-bptf', 'susan', 'mcflirt', 'regfilt', 'aroma'))]))
 
 
-def fir_design(n_time, tr, events, lags, motion):
-    frame_times = np.arange(n_time) * tr
-    fir = np.zeros((n_time, 2 * len(lags)))
-    for c, condition in enumerate(('old', 'new')):
-        for onset in events.loc[events.condition.eq(condition), 'onset']:
-            fir[:, c * len(lags):(c + 1) * len(lags)] += np.maximum(
-                1 - np.abs((frame_times[:, None] - onset - lags[None, :]) / tr), 0)
-    return np.column_stack([fir, motion, np.diff(motion, axis=0, prepend=motion[:1])])
-
-
 def transform_image(source, destination, info, reference_file, nearest=False):
     transform = info['transform']
     if transform.name.endswith('.nii.gz'):
@@ -155,96 +142,105 @@ def transform_image(source, destination, info, reference_file, nearest=False):
         raise RuntimeError(f"FSL registration failed:\n{' '.join(command)}\n{result.stderr}")
 
 
-def prepare_subject(fmri_root, subject, reference_file, params, cache_dir, recompute=False):
-    """Cache only derived mean profiles, not the full registered 4D recording.
+def filter_design(task, nuisance, hp_sigma, temporary):
+    """Apply FEAT's logged high-pass operation to task and nuisance columns."""
+    joined = np.column_stack([task, nuisance])
+    if hp_sigma is not None and hp_sigma > 0:
+        source, target = temporary / 'design.nii.gz', temporary / 'design_filtered.nii.gz'
+        nib.save(nib.Nifti1Image(joined.T[:, None, None, :].astype(np.float32), np.eye(4)), source)
+        result = subprocess.run(['fslmaths', str(source), '-bptf', str(hp_sigma), '-1', str(target)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f'Design filtering failed: {result.stderr}')
+        joined = nib.load(target).get_fdata()[:, 0, 0, :].T
+    joined -= joined.mean(axis=0)
+    return joined[:, :task.shape[1]], joined[:, task.shape[1]:]
 
-    Missing participants are errors: the selected MEG cohort is never silently reduced.
-    """
-    info = inspect_subject(fmri_root, subject, reference_file, params)
-    cache = Path(cache_dir) / subject
-    cache.mkdir(parents=True, exist_ok=True)
-    profile_file, meta_file = cache / 'mean_profiles.npz', cache / 'manifest.json'
-    if profile_file.exists() and meta_file.exists():
-        manifest = json.loads(meta_file.read_text())
-        if manifest.get('signature') == info['signature'] and manifest.get('size') == profile_file.stat().st_size:
-            info['audit'] = manifest['audit']
-            with np.load(profile_file) as values:
-                return {key: values[key] for key in values.files}, info, profile_file
-        if not recompute:
-            raise ValueError(f'Stale fMRI preparation for {subject}; use --recompute.')
-    image, tr, motion = info['image'], info['tr'], info['motion']
-    # NIfTI stores TR as float32: arange(0, 21, 1.399999976) otherwise
-    # introduces an unintended endpoint bin near 21 s.
-    n_lags = int(np.ceil(params['response_window_seconds'] / tr - 1e-6))
-    if n_lags < 2:
-        raise ValueError('The response window must contain at least two FIR lags.')
-    lags = np.arange(n_lags) * tr
-    regressors = fir_design(image.shape[3], tr, info['events'], lags, motion)
-    n_task = 2 * len(lags)
-    with tempfile.TemporaryDirectory(prefix=f'vs5_{subject}_') as temp:
+
+def register_frames(frames, mask, info, reference, valid, output, frame_chunk):
+    """Register a frames × native-voxels array in bounded batches."""
+    with tempfile.TemporaryDirectory(prefix='vs5_registration_') as temp:
         temp = Path(temp)
-        sigma = info['hp_sigma']
-        if sigma is not None and sigma > 0:
-            regfile, filtered = temp / 'regressors.nii.gz', temp / 'filtered.nii.gz'
-            nib.save(nib.Nifti1Image(regressors.T[:, None, None, :].astype(np.float32), np.eye(4)), regfile)
-            result = subprocess.run(['fslmaths', str(regfile), '-bptf', str(sigma), '-1', str(filtered)],
-                                    capture_output=True, text=True)
-            if result.returncode:
-                raise RuntimeError(f'FSL design filtering failed: {result.stderr}')
-            regressors = nib.load(filtered).get_fdata()[:, 0, 0, :].T
-        regressors -= regressors.mean(axis=0)
-        u, s, _ = np.linalg.svd(regressors[:, n_task:], full_matrices=False)
-        keep = s > s[0] * 1e-8 if len(s) else np.zeros(0, bool)
-        design = np.column_stack([regressors[:, :n_task], u[:, keep], np.ones(image.shape[3])])
-        norms = np.linalg.norm(design, axis=0)
-        rank = np.linalg.matrix_rank(design)
-        condition_number = np.linalg.cond(design / np.where(norms > 0, norms, 1))
-        if rank != design.shape[1] or condition_number >= params['max_design_condition_number']:
-            raise ValueError(f'{subject}: FIR not identifiable (rank {rank}/{design.shape[1]}, condition {condition_number}).')
-        if image.shape[3] <= design.shape[1] + 20:
-            raise ValueError(f'{subject}: insufficient residual degrees of freedom.')
-        mask_image = nib.load(info['feat'] / 'mask.nii.gz')
-        if mask_image.shape != image.shape[:3] or not np.allclose(mask_image.affine, image.affine):
-            raise ValueError(f'{subject}: functional and mask grids differ.')
-        mask = mask_image.get_fdata() > 0
-        data = image.get_fdata(dtype=np.float32, caching='unchanged')[mask].T
-        if not mask.any() or not np.isfinite(data).all():
-            raise ValueError(f'{subject}: empty mask/nonfinite functional data.')
-        data -= data.mean(axis=0)
-        coefficients = np.linalg.pinv(design)[:n_task]
-        native = np.zeros(image.shape[:3] + (n_task,), dtype=np.float32)
-        # Bound regression working memory by processing feature chunks.
         rows = np.flatnonzero(mask.ravel())
-        flattened = native.reshape(-1, n_task)
-        chunk = params['feature_chunk']
-        for start in range(0, len(rows), chunk):
-            flattened[rows[start:start + chunk]] = (coefficients @ data[:, start:start + chunk]).T
-        del data
-        native_file = temp / 'profiles.nii.gz'
-        nib.save(nib.Nifti1Image(native, image.affine), native_file)
-        del native, flattened
-        registered, registered_mask = temp / 'profiles_mni.nii.gz', temp / 'mask_mni.nii.gz'
-        transform_image(native_file, registered, info, reference_file)
-        transform_image(info['feat'] / 'mask.nii.gz', registered_mask, info, reference_file, nearest=True)
-        reference = nib.load(reference_file)
-        valid = (nib.load(registered_mask).get_fdata() > .5) & (reference.get_fdata() > 0)
-        spatial_indices = np.flatnonzero(valid.ravel())
-        ijk = np.column_stack(np.unravel_index(spatial_indices, reference.shape))
-        coordinates = nib.affines.apply_affine(reference.affine, ijk)
-        profiles = nib.load(registered).get_fdata(dtype=np.float32)[valid].T.reshape(2, len(lags), -1)
-        if not len(spatial_indices) or not np.isfinite(profiles).all():
-            raise ValueError(f'{subject}: empty/nonfinite MNI profiles.')
-        # Always equal-weight condition means, independently of trial counts.
-        result = dict(profiles=profiles.mean(axis=0).T.astype(np.float32), times=lags,
-                      condition_profiles=profiles.transpose(0, 2, 1).astype(np.float32),
-                      condition_labels=np.array(['old', 'new']),
-                      coordinates=coordinates, voxel_index=spatial_indices,
-                      affine=reference.affine, shape=np.array(reference.shape))
-        info['audit'].update(design_rank=int(rank), design_condition_number=float(condition_number),
-                             n_voxels=len(spatial_indices), condition_mode='average')
-        temporary = cache / 'mean_profiles.tmp.npz'
-        np.savez_compressed(temporary, **result)
-        temporary.replace(profile_file)
-        meta_file.write_text(json.dumps(dict(signature=info['signature'], inputs=info['inputs'],
-                                            audit=info['audit'], size=profile_file.stat().st_size), indent=2))
-    return result, info, profile_file
+        for start in range(0, len(frames), frame_chunk):
+            stop = min(start + frame_chunk, len(frames))
+            volume = np.zeros(mask.shape + (stop-start,), np.float32)
+            volume.reshape(-1, stop-start)[rows] = frames[start:stop].T
+            source, target = temp / 'native.nii.gz', temp / 'mni.nii.gz'
+            nib.save(nib.Nifti1Image(volume, info['image'].affine), source)
+            transform_image(source, target, info, reference)
+            output[start:stop] = nib.load(target).get_fdata(dtype=np.float32, caching='unchanged')[valid].T
+
+
+def atlas_source(options):
+    """Resolve one atlas image and label mapping; record both for cache provenance."""
+    if options.get('maps'):
+        image = Path(options['maps'])
+        labels = pd.read_csv(options['labels'])
+        if not {'index', 'label'} <= set(labels) or labels['index'].duplicated().any():
+            raise ValueError('Atlas CSV needs unique index and label columns.')
+        if labels[['index', 'label']].isna().any().any():
+            raise ValueError('Incomplete atlas labels.')
+        mapping = dict(zip(labels['index'].astype(int), labels.label.astype(str)))
+        records = [file_record(image), file_record(options['labels'], True)]
+    else:
+        from nilearn.datasets import fetch_atlas_aal
+        atlas = fetch_atlas_aal(version='SPM12')
+        image = Path(atlas.maps)
+        mapping = dict(zip(map(int, atlas.indices), atlas.labels))
+        records = [file_record(image), dict(atlas_labels=mapping)]
+    return nib.load(image), mapping, records
+
+
+def spatial_metadata(valid, reference, atlas_image, atlas_labels):
+    indices = np.flatnonzero(valid.ravel())
+    ijk = np.column_stack(np.unravel_index(indices, reference.shape))
+    xyz = nib.affines.apply_affine(reference.affine, ijk)
+    atlas_ijk = np.rint(nib.affines.apply_affine(np.linalg.inv(atlas_image.affine), xyz)).astype(int)
+    inside = ((atlas_ijk >= 0) & (atlas_ijk < np.array(atlas_image.shape))).all(axis=1)
+    labels = np.zeros(len(indices), int)
+    labels[inside] = atlas_image.get_fdata()[tuple(atlas_ijk[inside].T)].astype(int)
+    metadata = pd.DataFrame(xyz, columns=['x', 'y', 'z'])
+    metadata['voxel_index'] = indices
+    metadata['atlas_region'] = [atlas_labels.get(i, 'Background') for i in labels]
+    metadata['bilateral_roi'] = metadata.atlas_region.str.replace(r'_[LR]$', '', regex=True)
+    return metadata
+
+
+def load_subject_index(folder):
+    table = pd.read_csv(Path(folder) / 'subjects.csv', dtype={'fmri_subject': str})
+    # Validate each referenced shared estimate, not just the small cohort index.
+    from vs5_0_utils_config import verify_manifest
+    for row in table.itertuples(index=False):
+        verify_manifest(row.cache)
+    return table
+
+
+def common_features(subjects):
+    """Use the intersection of valid MNI voxels, preserving a common column axis."""
+    common = None
+    first = None
+    grid = None
+    for row in subjects.itertuples(index=False):
+        cache = Path(row.cache)
+        metadata = pd.read_csv(cache / 'features.csv')
+        with np.load(cache / 'spatial.npz') as spatial:
+            shape, affine = spatial['shape'], spatial['affine']
+            if grid is None:
+                grid = (shape, affine)
+            elif not np.array_equal(grid[0], shape) or not np.allclose(grid[1], affine):
+                raise ValueError('Participants have different MNI grids.')
+        if first is None:
+            first = metadata
+        common = metadata.voxel_index.to_numpy() if common is None else np.intersect1d(common, metadata.voxel_index)
+    if common is None or not len(common):
+        raise ValueError('No common MNI voxels across the selected participants.')
+    return first.set_index('voxel_index').loc[np.sort(common)].reset_index(), grid
+
+
+def feature_rows(cache, features):
+    metadata = pd.read_csv(Path(cache) / 'features.csv', usecols=['voxel_index'])
+    rows = pd.Index(metadata.voxel_index).get_indexer(features.voxel_index)
+    if (rows < 0).any():
+        raise ValueError('A group feature is absent from a participant mask.')
+    return rows

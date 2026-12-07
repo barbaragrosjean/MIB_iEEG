@@ -1,34 +1,17 @@
 {
-  "command": "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json",
-  "schema_version": 2,
+  "command": "python -u iEEGvsMEG/vs5_fMRI_pca.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json",
+  "schema_version": 3,
   "analysis": "vs5_fMRI_pca",
-  "pairings": "match",
+  "pairings": [
+    "match",
+    "order",
+    "random_001"
+  ],
   "parameters": {
-    "pairing_dir": "{OUT}/vs0_pairs",
-    "models": [
-      "signal",
-      "hrf_trial",
-      "hrf_pitch"
-    ],
-    "condition_modes": [
-      "average",
-      "concatenate"
-    ],
-    "configurations": [
-      "full_average",
-      "full_concatenated",
-      "coverage_average",
-      "paired_coverage",
-      "random_control"
-    ],
-    "construction_config": "{OUT}/vs5_fMRI_construct/config.json",
-    "cache_dir": "{OUT}/vs5_fMRI_pca/shared/fits",
-    "temporary_dir": null,
+    "estimation_config": "{OUT}/vs5_fMRI_BOLD_estimation/config.json",
     "n_components": 5,
+    "subject_weighting": "equal_participant",
     "feature_chunk": 2048,
-    "max_gram_gib": 2.0,
-    "block_scaling": true,
-    "preview_voxels": 16,
-    "comparison_components": 10
+    "seed": 2026
   }
 }

@@ -1,0 +1,16 @@
+{
+  "command": "python -u iEEGvsMEG/vs5_fMRI_ctrl.py --config iEEGvsMEG/out/vs5_fMRI_ctrl/config.json",
+  "schema_version": 3,
+  "analysis": "vs5_fMRI_ctrl",
+  "pairings": [
+    "match",
+    "order",
+    "random_001"
+  ],
+  "parameters": {
+    "pca_config": "{OUT}/vs5_fMRI_pca/config.json",
+    "event_start_seconds": -2.8,
+    "event_stop_seconds": 21.0,
+    "lag_step_seconds": 1.4
+  }
+}

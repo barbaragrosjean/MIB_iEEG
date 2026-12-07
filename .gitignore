@@ -25,3 +25,6 @@ py-wrapper_*
 ._*
 
 template/
+
+# Preserve the superseded vs5 workflow for reference.
+!iEEGvsMEG/OLD/vs5_before_ols/
