@@ -61,6 +61,7 @@ def check_100(subj, freq_band=(95, 105), fs=FS):
 
 
 def load_and_filter(subj, out_path=OUT_PATH + '/ripples', save=False, freq_band=FREQ_BAND, fs=FS):
+    """Compute envelopes; with save=True, also save broadband and bandpass voltage epochs."""
 
     from scipy.signal import butter, sosfiltfilt, hilbert
 
@@ -103,9 +104,28 @@ def load_and_filter(subj, out_path=OUT_PATH + '/ripples', save=False, freq_band=
     events, event_id = mne.events_from_annotations(raw)
     events, event_id = LB_event_fun(events, event_id, sfreq=raw.info['sfreq'])
 
+    # Save post-notch broadband voltage before the ripple-band filter
+    if save:
+        epochs_voltage = mne.Epochs(raw, events, event_id=event_id, tmin=-1.5, tmax=5,
+                                    preload=True, baseline=None, on_missing='warn', reject=None)
+        saved_selection = epochs_voltage.selection.copy()
+        with open(out_path + f'/{subj}_broadband.p', 'wb') as f:
+            pickle.dump(epochs_voltage.get_data(), f)
+        del epochs_voltage
+
     # Filter the continuous signal (order 2 prototype, order 4 bandpass, forward-backward)
     sos = butter(2, freq_band, btype='bandpass', output='sos', fs=raw.info['sfreq'])
     raw.apply_function(lambda x : sosfiltfilt(sos, x), picks='all')
+
+    # Save oscillatory voltage before extracting the amplitude envelope
+    if save:
+        epochs_voltage = mne.Epochs(raw, events, event_id=event_id, tmin=-1.5, tmax=5,
+                                    preload=True, baseline=None, on_missing='warn', reject=None)
+        if not np.array_equal(epochs_voltage.selection, saved_selection):
+            raise ValueError('Broadband and bandpass epochs have different retained trials')
+        with open(out_path + f'/{subj}_bandpass{freq_band[0]}_{freq_band[1]}.p', 'wb') as f:
+            pickle.dump(epochs_voltage.get_data(), f)
+        del epochs_voltage
 
     # Extract the continuous amplitude envelope, keeping voltage units
     raw.apply_function(lambda x : np.abs(hilbert(x)), picks='all')
@@ -118,6 +138,8 @@ def load_and_filter(subj, out_path=OUT_PATH + '/ripples', save=False, freq_band=
 
     # SAVE OUTPUT: matrix (trials, channels, time)
     if save:
+        if not np.array_equal(epochs.selection, saved_selection):
+            raise ValueError('Voltage and envelope epochs have different retained trials')
         if not os.path.exists(out_path) : 
             os.makedirs(out_path)
 
