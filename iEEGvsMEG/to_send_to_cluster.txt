@@ -42,7 +42,7 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --conf
 # vs4:
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --config iEEGvsMEG/out/vs4_decoding/config.json --pairing all --recompute" --project MINDLAB2021_MEG-TempSeqAges
 
-# vs5: three cohorts; cached participant estimates are shared. Run stages in order.
+# vs5:
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_BOLD_estimation.py --config iEEGvsMEG/out/vs5_fMRI_BOLD_estimation/config.json" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_pca.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_ctrl.py --config iEEGvsMEG/out/vs5_fMRI_ctrl/config.json" --project MINDLAB2021_MEG-TempSeqAges
