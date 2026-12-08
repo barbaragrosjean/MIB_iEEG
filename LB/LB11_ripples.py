@@ -18,6 +18,48 @@ from src.preproc import get_bads, set_reference, LB_event_fun
 FREQ_BAND = [80, 120]
 FS=600
 
+def check_100(subj, freq_band=(95, 105), fs=FS):
+    """Return each bipolar channel's band power (V²) before and after notch filtering."""
+    from scipy.signal import welch
+    from scipy.integrate import trapezoid
+
+    # Use the same recording, channels and preprocessing as load_and_filter
+    bids_root = os.path.join(PROJECT_PATH, 'data/BIDS/')
+    bids_path = BIDSPath(subject=subj, task=TASK, root=bids_root)
+    elec_path = os.path.join(PROJECT_PATH, 'misc/electrodes/', subj + '_electrodes.csv')
+    bads_path = os.path.join(PROJECT_PATH, 'misc/bad_channels/', subj + '_bad_channels.csv')
+    bad_channels, white_channels, _ = get_bads(subj, bads_path, elec_path)
+
+    raw = read_raw_bids(bids_path)
+    raw.pick_types(seeg=True, ecog=True)
+    onsets = [ano['onset'] - raw.first_time for ano in raw.annotations
+              if 'bach' in ano['description']]
+    if len(onsets) == 0 :
+        raise ValueError(f'No bach events found for {subj}')
+    raw.crop(tmin=max(0, min(onsets) - 2),
+             tmax=min(raw.times[-1], max(onsets) + 50))
+    raw.load_data()
+    raw = set_reference(raw, bads=bad_channels, white=white_channels)
+    raw = raw.drop_channels(raw.info['bads'], on_missing='warn')
+    raw.resample(sfreq=fs)
+    raw.filter(l_freq=0.1, h_freq=None)
+
+    # Compare identical samples before and after the full notch-filtering step
+    nperseg = min(int(2 * raw.info['sfreq']), raw.n_times)
+    freqs, psd_before = welch(raw.get_data(), fs=raw.info['sfreq'], nperseg=nperseg)
+    nfreqs = np.arange(1, np.ceil(raw.info['lowpass']/raw.info['line_freq'])) * raw.info['line_freq']
+    if nfreqs.size > 0 :
+        raw.notch_filter(freqs=nfreqs)
+    _, psd_after = welch(raw.get_data(), fs=raw.info['sfreq'], nperseg=nperseg)
+    selected = (freqs >= freq_band[0]) & (freqs <= freq_band[1])
+    power_before = trapezoid(psd_before[:, selected], freqs[selected], axis=-1)
+    power_after = trapezoid(psd_after[:, selected], freqs[selected], axis=-1)
+
+    return pd.DataFrame({'subj': subj, 'channel': raw.ch_names,
+                         'power_before': power_before, 'power_after': power_after,
+                         'change_db': 10 * np.log10(power_after / power_before)})
+
+
 def load_and_filter(subj, out_path=OUT_PATH + '/ripples', save=False, freq_band=FREQ_BAND, fs=FS):
 
     from scipy.signal import butter, sosfiltfilt, hilbert
