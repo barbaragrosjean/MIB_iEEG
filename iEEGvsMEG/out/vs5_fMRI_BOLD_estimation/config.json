@@ -29,7 +29,7 @@
       "dispersion_seconds": 3.0
     },
     "acquisition_time_offset_seconds": 0.0,
-    "signal_units": "percent_signal_change",
+    "signal_units": "input",  
     "max_design_condition_number": 100000000.0,
     "min_residual_df": 20,
     "feature_chunk": 2048,
