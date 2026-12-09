@@ -1,5 +1,5 @@
 '''
-submit_to_cluster -n 2 -q short.q "python -u LB11_ripples.py" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 2 -q long.q "python -u LB11_ripples.py" --project MINDLAB2021_MEG-TempSeqAges
 '''
 
 import os
@@ -55,9 +55,12 @@ def check_100(subj, freq_band=(80, 120), fs=FS):
     power_before = trapezoid(psd_before[:, selected], freqs[selected], axis=-1)
     power_after = trapezoid(psd_after[:, selected], freqs[selected], axis=-1)
 
-    return pd.DataFrame({'subj': subj, 'channel': raw.ch_names,
+    df=  pd.DataFrame({'subj': subj, 'channel': raw.ch_names,
                          'power_before': power_before, 'power_after': power_after,
                          'change_db': 10 * np.log10(power_after / power_before)})
+    del raw
+    
+    return df
 
 
 def load_and_filter(subj, out_path=OUT_PATH + '/ripples', save=False, freq_band=FREQ_BAND, fs=FS):
