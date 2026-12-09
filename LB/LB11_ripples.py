@@ -18,7 +18,7 @@ from src.preproc import get_bads, set_reference, LB_event_fun
 FREQ_BAND = [80, 120]
 FS=600
 
-def check_100(subj, freq_band=(95, 105), fs=FS):
+def check_100(subj, freq_band=(80, 120), fs=FS):
     """Return each bipolar channel's band power (V²) before and after notch filtering."""
     from scipy.signal import welch
     from scipy.integrate import trapezoid
@@ -475,12 +475,15 @@ if __name__ == "__main__":
 
     print("Subject imcluded: ", len(subj_included))
 
-    for subj in subj_included:
-        print("Start processing:", subj)
-        load_and_filter(subj, save=True)
-        print("Ripples indentification")
-        identify_ripples(subj, save=True)
+    #for subj in subj_included:
+        #print("Start processing:", subj)
+        #load_and_filter(subj, save=True)
+        #print("Ripples indentification")
+        #identify_ripples(subj, save=True)
         #test_adjacent(subj)
-        subj_ripples_trials(subj)
-        subj_ripples_in_time(subj)
-    group_ripples_in_time(subj_included=subj_included)
+        #subj_ripples_trials(subj)
+        #subj_ripples_in_time(subj)
+
+    power_100 = pd.concat([check_100(subj) for subj in subj_included], ignore_index=True)
+    power_100.to_csv(OUT_PATH + '/ripples/check100.csv')
+    #group_ripples_in_time(subj_included=subj_included)
