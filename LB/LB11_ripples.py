@@ -147,6 +147,7 @@ def load_and_filter(subj, out_path=OUT_PATH + '/ripples', save=False, freq_band=
             pickle.dump(env, f)
         info = {'chnames': epochs.ch_names, 'time_epoch': epochs.times.tolist(),
                 'n_trials': len(epochs), 'sfreq': float(epochs.info['sfreq']),
+                'line_freq': epochs.info['line_freq'],
                 'event_id': epochs.events[:, 2].tolist(), 'condition_codes': epochs.event_id}
         with open(out_path + f'/{subj}_info.json', 'w') as f:
             json.dump(info, f)
