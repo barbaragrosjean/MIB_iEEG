@@ -28,7 +28,3 @@ template/
 
 # Preserve the superseded vs5 workflow for reference.
 !iEEGvsMEG/OLD/vs5_before_ols/
-
-
-# too_large file
-LB/LB11_ripples_inspection.ipynb
