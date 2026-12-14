@@ -9,7 +9,7 @@
   ],
   "parameters": {
     "estimation_config": "{OUT}/vs5_fMRI_BOLD_estimation/config.json",
-    "n_components": 5,
+    "n_components": 20,
     "subject_weighting": "equal_participant",
     "feature_chunk": 2048,
     "seed": 2026

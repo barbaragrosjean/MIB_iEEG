@@ -46,3 +46,6 @@ submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs0_run_analysis.py --conf
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_BOLD_estimation.py --config iEEGvsMEG/out/vs5_fMRI_BOLD_estimation/config.json" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_pca.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json" --project MINDLAB2021_MEG-TempSeqAges
 submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_ctrl.py --config iEEGvsMEG/out/vs5_fMRI_ctrl/config.json" --project MINDLAB2021_MEG-TempSeqAges
+
+
+submit_to_cluster -n 2 -q long.q "python -u iEEGvsMEG/vs5_fMRI_pca.py --config iEEGvsMEG/out/vs5_fMRI_pca/config.json --mode average" --project MINDLAB2021_MEG-TempSeqAges
