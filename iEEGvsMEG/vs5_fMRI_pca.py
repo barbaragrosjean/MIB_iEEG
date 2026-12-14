@@ -1,8 +1,10 @@
-"""Group spatial PCA: stack recordings as observations on common MNI voxels.
+"""Spatial PCA using either concatenated recordings or condition-average epochs.
 
-No participant or condition averaging precedes PCA. Per-participant temporal
-centering and explicit participant weights define the fitted covariance. Saved
-scores retain original signal units; participant weights affect fitting only.
+Explicit --mode average/concatenate reads existing estimation caches only and
+writes to <config folder>/<mode>/<pairing>, preserving legacy results.
+Average uses nuisance-adjusted BOLD epochs over [0, 7) seconds; concatenate
+retains the original task-reconstructed, participant-centered spatial PCA.
+Without --mode, the original configuration-driven entry point is retained.
 """
 from pathlib import Path
 import json
@@ -228,6 +230,147 @@ def run_pca(cfg, estimation_folder, destination):
         file_record(Path(row.cache) / 'manifest.json', True) for row in subjects.itertuples(index=False)]
 
 
+def fit_average_pca(subjects, features, grid, parameters, destination, step_seconds=None):
+    """PCA of equally weighted subject means of condition-locked clean BOLD.
+
+    Epochs cover [0, 7) seconds; interpolate at native (slowest subject) spacing
+    unless explicitly overridden. Incomplete epochs are excluded and reported.
+    No baseline subtraction or condition-specific centering is applied.
+    """
+    destination = Path(destination)
+    blocks = []
+    for row in subjects.itertuples(index=False):
+        cache = Path(row.cache)
+        times = np.load(cache / 'frame_times.npy')
+        if len(times) < 2 or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+            raise ValueError(f'{row.fmri_subject}: invalid acquisition times.')
+        blocks.append(dict(subject=row.fmri_subject, times=times,
+                           data=np.load(cache / 'clean.npy', mmap_mode='r'),
+                           events=pd.read_csv(cache / 'events.csv'),
+                           rows=feature_rows(cache, features)))
+    step = max(float(np.median(np.diff(b['times']))) for b in blocks) if step_seconds is None else step_seconds
+    if not np.isfinite(step) or step <= 0 or step >= 7:
+        raise ValueError('Epoch step must be positive and less than 7 seconds.')
+    lags = np.arange(0., 7., step)
+    counts = []
+    for b in blocks:
+        if b['data'].shape[0] != len(b['times']):
+            raise ValueError('Signal and acquisition times differ in length.')
+        b['queries'] = []
+        for condition in ('old', 'new'):
+            onsets = b['events'].loc[b['events'].condition.eq(condition), 'onset'].to_numpy(float)
+            if not np.isfinite(onsets).all():
+                raise ValueError('Nonfinite event onset.')
+            # Require the entire nominal window, not only its last sampled lag.
+            valid = (onsets >= b['times'][0]) & (onsets + 7 <= b['times'][-1])
+            counts.append(dict(fmri_subject=b['subject'], condition=condition,
+                               n_total=len(onsets), n_used=int(valid.sum()),
+                               n_excluded_boundary=int((~valid).sum())))
+            if not valid.any():
+                raise ValueError(f"{b['subject']}/{condition}: no complete 7-second epochs.")
+            query = onsets[valid, None] + lags
+            right = np.searchsorted(b['times'], query, side='right').clip(1, len(b['times'])-1)
+            left = right-1
+            fraction = (query-b['times'][left])/(b['times'][right]-b['times'][left])
+            b['queries'].append((left, right, fraction))
+    average = np.zeros((2*len(lags), len(features)))
+    for start in range(0, len(features), parameters['feature_chunk']):
+        stop = min(start+parameters['feature_chunk'], len(features))
+        for b in blocks:
+            y = np.asarray(b['data'][:, b['rows'][start:stop]], dtype=float)
+            if not np.isfinite(y).all():
+                raise ValueError('Nonfinite nuisance-adjusted signal.')
+            for c, (left, right, fraction) in enumerate(b['queries']):
+                epochs = y[left]*(1-fraction[..., None]) + y[right]*fraction[..., None]
+                average[c*len(lags):(c+1)*len(lags), start:stop] += epochs.mean(axis=0)/len(blocks)
+    mean = average.mean(axis=0)
+    centered = average-mean
+    u, singular, vt = np.linalg.svd(centered, full_matrices=False)
+    if singular[0] <= 0:
+        raise ValueError('No variance in condition-average epochs.')
+    rank = int(np.sum(singular > singular[0]*np.finfo(float).eps*max(centered.shape)))
+    k = min(parameters['n_components'], rank)
+    weights = vt[:k].T
+    signs = np.where(weights[np.argmax(np.abs(weights), axis=0), np.arange(k)] < 0, -1., 1.)
+    weights = weights*signs
+    scores = centered @ weights
+    destination.mkdir(parents=True, exist_ok=True)
+    np.save(destination / 'average_signal.npy', average.astype(np.float32))
+    np.save(destination / 'feature_mean.npy', mean)
+    np.save(destination / 'weights.npy', weights.astype(np.float32))
+    np.save(destination / 'scores.npy', scores.astype(np.float32))
+    np.save(destination / 'condition_scores.npy', scores.reshape(2, len(lags), k).astype(np.float32))
+    features.to_csv(destination / 'features.csv', index=False)
+    subjects.to_csv(destination / 'subjects.csv', index=False)
+    pd.DataFrame(counts).to_csv(destination / 'epoch_counts.csv', index=False)
+    pd.DataFrame(dict(condition=np.repeat(['old', 'new'], len(lags)),
+                      relative_time_seconds=np.tile(lags, 2))).to_csv(destination / 'observations.csv', index=False)
+    np.savez(destination / 'spatial.npz', shape=grid[0], affine=grid[1])
+    total = float(np.sum(singular**2))
+    np.savez_compressed(destination / 'pca.npz', singular_values=singular[:k],
+                        explained_variance=singular[:k]**2/(len(centered)-1),
+                        explained_variance_ratio=singular[:k]**2/total,
+                        total_variance=total/(len(centered)-1),
+                        n_observations=len(centered), n_features=len(features), rank_upper_bound=rank)
+    interpretation = dict(mode='average', representation='nuisance-adjusted BOLD (clean.npy)',
+                          epoch_start_seconds=0, epoch_stop_seconds=7, endpoint='exclusive',
+                          step_seconds=float(step), conditions=['old', 'new'],
+                          averaging='trials within condition within participant, then equal participant average',
+                          centering='one mean per voxel across stacked condition/time rows',
+                          interpolation='linear; incomplete 7-second epochs excluded',
+                          n_components=k, requested_components=parameters['n_components'],
+                          caveat='Condition-locked averages retain overlapping responses from neighboring events; no baseline subtraction.')
+    (destination / 'interpretation.json').write_text(json.dumps(interpretation, indent=2))
+
+
+def main():
+    """Explicit modes consume existing estimates only; legacy invocation is retained."""
+    import argparse
+    import sys
+    if '--mode' not in sys.argv:
+        from vs5_0_run_fmri import main as legacy_main
+        return legacy_main(expected_analysis='vs5_fMRI_pca')
+    from vs5_0_utils_config import read_config, select_pairings, write_manifest
+    from vs5_0_run_fmri import lock
+    import tempfile
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--mode', choices=('average', 'concatenate'), required=True)
+    parser.add_argument('--pairing', nargs='+')
+    parser.add_argument('--epoch-step-seconds', type=float)
+    args = parser.parse_args()
+    cfg = read_config(args.config)
+    if cfg['analysis'] != 'vs5_fMRI_pca':
+        parser.error('A vs5_fMRI_pca configuration is required.')
+    if args.epoch_step_seconds is not None and args.mode != 'average':
+        parser.error('--epoch-step-seconds applies only to average mode.')
+    estimation = Path(cfg['parameters']['estimation_config']).parent
+    root = args.config.resolve().parent / args.mode
+    root.mkdir(parents=True, exist_ok=True)
+    for pairing in select_pairings(cfg, args.pairing):
+        source = estimation / pairing
+        destination = root / pairing
+        with lock(root / f'.{pairing}.lock'):
+            if destination.exists():
+                raise FileExistsError(f'{destination} already exists; preserve or move it before rerunning.')
+            # Load caches directly: never invoke the estimation or HRF pipeline.
+            subjects = load_subject_index(source)
+            features, grid = common_features(subjects)
+            with tempfile.TemporaryDirectory(prefix=f'.{pairing}_', dir=root) as temp:
+                staging = Path(temp) / 'result'
+                if args.mode == 'average':
+                    fit_average_pca(subjects, features, grid, cfg['parameters'], staging, args.epoch_step_seconds)
+                else:
+                    fit_group_pca(subjects, features, grid, cfg['parameters'], staging, 'task')
+                    subjects.to_csv(staging / 'subjects.csv', index=False)
+                (staging / 'config_snapshot.json').write_text(json.dumps(cfg, indent=2))
+                inputs = [file_record(source / 'manifest.json', True), file_record(Path(__file__), True)]
+                inputs += [file_record(Path(row.cache) / 'manifest.json', True) for row in subjects.itertuples(index=False)]
+                write_manifest(staging, dict(analysis='vs5_fMRI_pca', mode=args.mode, pairing=pairing,
+                                             configuration=cfg, inputs=inputs))
+                staging.rename(destination)
+            print(destination, flush=True)
+
+
 if __name__ == '__main__':
-    from vs5_0_run_fmri import main
-    main(expected_analysis='vs5_fMRI_pca')
+    main()
