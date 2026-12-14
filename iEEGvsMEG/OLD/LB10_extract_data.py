@@ -13,7 +13,7 @@ from src.setting import ExcludSubj
 from utils import gaussian_frequency_filter
 
 def get_meg_from_raw(type_ = 'sensor', freq=False, fs=250) :
-    meg_datapath = '/projects/MINDLAB2025_MEG-Auditory_Cognitive_Maps/scratch/APR2020_Block3_SingleTrial_BarbaraNikita'
+    meg_datapath = '/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/after_maxfilter_v2/Source_LBPD/Block_3/Beam_abs_0_sens_1_freq_broadband_invers_5'
     meg_outpath = '/users/barbara/Desktop/MIB_iEEG/iEEGvsMEG/MEG/dataMEG'
     meg_subj_list = [file.replace('_norm0_abs_0.mat', '') for file in os.listdir(meg_datapath) if 'SUBJ' in file]
     nb_subj_meg = len(meg_subj_list)

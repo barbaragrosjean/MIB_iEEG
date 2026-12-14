@@ -11,7 +11,7 @@ from sklearn.decomposition import PCA
 
 
 ieeg_datapath = 'ieeg_shortWOBS_fs400'
-meg_datapath = '/projects/MINDLAB2025_MEG-Auditory_Cognitive_Maps/scratch/APR2020_Block3_SingleTrial_BarbaraNikita'
+meg_datapath = '/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/after_maxfilter_v2/Source_LBPD/Block_3/Beam_abs_0_sens_1_freq_broadband_invers_5'
 meg_outpath ='MEG/dataMEG'
 
 meg_subj_list = [file.replace('_sensor.p', '') for file in os.listdir(meg_outpath) if '_sensor' in file]

@@ -16,7 +16,7 @@ from src.setting import GetInfo
 from src.setting import PROJECT_PATH
 
 ieeg_datapath = 'ieeg_shortWOBS_fs250'
-meg_datapath = '/projects/MINDLAB2025_MEG-Auditory_Cognitive_Maps/scratch/APR2020_Block3_SingleTrial_BarbaraNikita'
+meg_datapath = '/projects/MINDLAB2020_MEG-AuditoryPatternRecognition/scratch/leonardo/after_maxfilter_v2/Source_LBPD/Block_3/Beam_abs_0_sens_1_freq_broadband_invers_5'
 meg_outpath ='MEG/dataMEG'
 
 os.path.isdir(meg_datapath)
