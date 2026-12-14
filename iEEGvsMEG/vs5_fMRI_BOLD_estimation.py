@@ -73,7 +73,7 @@ def ols_operator(task, nuisance, options):
     return design, q, operator, singular, diagnostics
 
 
-def prepare_subject(cfg, subject, recompute=False):
+def prepare_subject(cfg, subject, recompute=False, onset_shift_seconds=None):
     from vs5_0_run_fmri import lock
     p = cfg['parameters']
     info = inspect_subject(p['fmri']['root'], subject, p['fmri']['reference'], p)
@@ -82,6 +82,11 @@ def prepare_subject(cfg, subject, recompute=False):
             file_record(Path(__file__).with_name('vs5_0_utils_fmri.py'), True),
             file_record(Path(__file__).with_name('vs5_0_utils_config.py'), True)]
     options = {k: v for k, v in p.items() if k not in ('pairing_dir', 'cache_dir')}
+    if onset_shift_seconds is not None:
+        if not np.isfinite(onset_shift_seconds):
+            raise ValueError('Onset shift must be finite.')
+        options = dict(options, onset_shift_seconds=float(onset_shift_seconds), save_reconstruction=True)
+        code.append(file_record(Path(__file__).with_name('vs5_estimate_HRF.py'), True))
     signature = fingerprint(dict(source=info['inputs'], options=options, atlas=atlas_records, code=code))
     cache = Path(p['cache_dir']) / subject / signature
     with lock(Path(p['cache_dir']) / f'.{subject}.lock'):
@@ -113,6 +118,10 @@ def prepare_subject(cfg, subject, recompute=False):
             times = np.arange(image.shape[3])*info['tr'] + p['acquisition_time_offset_seconds']
             events = info['events'].sort_values('onset', kind='stable').reset_index(drop=True)
             events.insert(0, 'trial_index', np.arange(len(events)))
+            if onset_shift_seconds is not None:
+                events['original_onset'] = events['onset']
+                events['onset_shift_seconds'] = float(onset_shift_seconds)
+                events['onset'] = events['onset'] + onset_shift_seconds
             task, hrf_info = trial_design(times, events, p['hrf'], p['event_model'])
             # A single run's intercept is always present; no behavioral effect is treated as nuisance.
             nuisance = np.column_stack([info['motion'], np.diff(info['motion'], axis=0, prepend=info['motion'][:1])])
@@ -158,6 +167,15 @@ def prepare_subject(cfg, subject, recompute=False):
             register_frames(native_clean, mask, info, p['fmri']['reference'], valid, clean, p['registration_chunk_frames'])
             beta.flush()
             clean.flush()
+            if onset_shift_seconds is not None:
+                reconstructed = np.lib.format.open_memmap(
+                    output / 'reconstructed_signal.npy', mode='w+', dtype=np.float32,
+                    shape=(len(times), len(metadata)))
+                for start in range(0, len(metadata), p['feature_chunk']):
+                    stop = min(start + p['feature_chunk'], len(metadata))
+                    reconstructed[:, start:stop] = design @ beta[:, start:stop]
+                reconstructed.flush()
+                del reconstructed
             condition_means = np.stack([beta[events.condition.eq(c).to_numpy()].mean(axis=0, dtype=np.float64)
                                         for c in ('old', 'new')])
             np.save(output / 'condition_betas.npy', condition_means.astype(np.float32))
@@ -169,6 +187,9 @@ def prepare_subject(cfg, subject, recompute=False):
                               measured_control='clean.npy; identical nuisance projection, no task regression',
                               residual='clean.npy - design.npy @ betas.npy',
                               trial_counts={c: int(events.condition.eq(c).sum()) for c in ('old', 'new')})
+            if onset_shift_seconds is not None:
+                diagnostic.update(onset_shift_seconds=float(onset_shift_seconds),
+                                  reconstructed_signal='reconstructed_signal.npy; frames by MNI features')
             (output / 'diagnostics.json').write_text(json.dumps(diagnostic, indent=2, allow_nan=False))
             (output / 'config_snapshot.json').write_text(json.dumps(cfg, indent=2))
             inputs = info['inputs'] + code + [r for r in atlas_records if 'path' in r]
