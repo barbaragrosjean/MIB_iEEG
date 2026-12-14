@@ -11,17 +11,34 @@ Example:
     python vs5_estimate_HRF.py --dry-run
     python vs5_estimate_HRF.py
     python vs5_estimate_HRF.py --subjects 0001 0002
+    python vs5_estimate_HRF.py --workers 4
 """
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from copy import deepcopy
 import json
+import multiprocessing
+import os
 from pathlib import Path
 
 from vs5_0_utils_config import ROOT, check_fmri_inputs, read_config
-from vs5_fMRI_BOLD_estimation import prepare_subject
 
 
 SHIFTS = ((-1., 'lag_minus_1s'), (0., 'lag_0s'), (1., 'lag_plus_1s'))
+
+
+def fit_job(cfg, job, recompute):
+    # Import numerical libraries only after the parent has set thread limits.
+    from vs5_fMRI_BOLD_estimation import prepare_subject
+
+    shifted_cfg = deepcopy(cfg)
+    shifted_cfg['parameters']['cache_dir'] = job['output_root']
+    subject, shift = job['fmri_subject'], job['onset_shift_seconds']
+    print(f'Fitting {subject}: onset shift {shift:+g} s', flush=True)
+    try:
+        return prepare_subject(shifted_cfg, subject, recompute, onset_shift_seconds=shift)
+    except Exception as error:
+        raise RuntimeError(f'HRF fit failed for {subject}, onset shift {shift:+g} s') from error
 
 
 def main(argv=None):
@@ -33,7 +50,16 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, default=ROOT / 'out/vs5_estimate_HRF')
     parser.add_argument('--recompute', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--workers', type=int, default=1,
+                        help='Concurrent subject-shift fits (default: 1). Each loads a full recording.')
+    parser.add_argument('--threads-per-worker', type=int, default=1,
+                        help='Numerical-library threads per fit (default: 1).')
     args = parser.parse_args(argv)
+    if args.workers < 1 or args.threads_per_worker < 1:
+        parser.error('--workers and --threads-per-worker must be positive integers.')
+    for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
+                 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS', 'BLIS_NUM_THREADS'):
+        os.environ[name] = str(args.threads_per_worker)
     cfg = read_config(args.config)
     if cfg['analysis'] != 'vs5_fMRI_BOLD_estimation':
         parser.error('--config must be a vs5_fMRI_BOLD_estimation configuration.')
@@ -57,14 +83,21 @@ def main(argv=None):
         print(json.dumps(jobs, indent=2))
         return
     # Each participant result is published atomically by the existing estimator.
-    for shift, label in SHIFTS:
-        shifted_cfg = deepcopy(cfg)
-        shifted_cfg['parameters']['cache_dir'] = str(destination / label)
-        for subject in subjects:
-            print(f'Fitting {subject}: onset shift {shift:+g} s', flush=True)
-            result = prepare_subject(shifted_cfg, subject, args.recompute,
-                                     onset_shift_seconds=shift)
-            print(result, flush=True)
+    if args.workers == 1:
+        for job in jobs:
+            print(fit_job(cfg, job, args.recompute), flush=True)
+    else:
+        # Spawn avoids inheriting initialized numerical-library thread pools.
+        with ProcessPoolExecutor(max_workers=min(args.workers, len(jobs)),
+                                 mp_context=multiprocessing.get_context('spawn')) as pool:
+            futures = [pool.submit(fit_job, cfg, job, args.recompute) for job in jobs]
+            try:
+                for future in as_completed(futures):
+                    print(future.result(), flush=True)
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
 
 
 if __name__ == '__main__':
