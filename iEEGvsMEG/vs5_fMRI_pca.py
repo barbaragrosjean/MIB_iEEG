@@ -225,6 +225,7 @@ def run_pca(cfg, estimation_folder, destination):
     subjects = load_subject_index(estimation_folder)
     features, grid = common_features(subjects)
     fit_group_pca(subjects, features, grid, cfg['parameters'], destination, 'task')
+    fit_group_pca(subjects, features, grid, cfg['parameters'], Path(destination) / 'signal_pca', 'clean')
     subjects.to_csv(destination / 'subjects.csv', index=False)
     return [file_record(Path(estimation_folder) / 'manifest.json', True)] + [
         file_record(Path(row.cache) / 'manifest.json', True) for row in subjects.itertuples(index=False)]
@@ -376,13 +377,15 @@ def main():
         from vs5_0_run_fmri import main as legacy_main
         return legacy_main(expected_analysis='vs5_fMRI_pca')
     from vs5_0_utils_config import read_config, select_pairings, write_manifest
-    from vs5_0_run_fmri import lock
+    from vs5_0_run_fmri import lock, archive_result
     import tempfile
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--mode', choices=('average', 'concatenate'), required=True)
     parser.add_argument('--pairing', nargs='+')
     parser.add_argument('--epoch-step-seconds', type=float)
+    parser.add_argument('--recompute', action='store_true',
+                        help='Refit both PCAs from existing estimates; archive previous PCA outputs.')
     args = parser.parse_args()
     cfg = read_config(args.config)
     if cfg['analysis'] != 'vs5_fMRI_pca':
@@ -396,8 +399,8 @@ def main():
         source = estimation / pairing
         destination = root / pairing
         with lock(root / f'.{pairing}.lock'):
-            if destination.exists():
-                raise FileExistsError(f'{destination} already exists; preserve or move it before rerunning.')
+            if destination.exists() and not args.recompute:
+                raise FileExistsError(f'{destination} already exists; use --recompute to archive it and refit both PCAs.')
             # Load caches directly: never invoke the estimation or HRF pipeline.
             subjects, revisions = load_existing_estimates(source)
             features, grid = common_features(subjects)
@@ -409,6 +412,7 @@ def main():
                                     args.epoch_step_seconds, representation='task')
                 else:
                     fit_group_pca(subjects, features, grid, cfg['parameters'], staging, 'task')
+                    fit_group_pca(subjects, features, grid, cfg['parameters'], staging / 'signal_pca', 'clean')
                     subjects.to_csv(staging / 'subjects.csv', index=False)
                 (staging / 'config_snapshot.json').write_text(json.dumps(cfg, indent=2))
                 (staging / 'estimation_code_revisions.json').write_text(json.dumps(revisions, indent=2))
@@ -416,6 +420,8 @@ def main():
                 inputs += [file_record(Path(row.cache) / 'manifest.json', True) for row in subjects.itertuples(index=False)]
                 write_manifest(staging, dict(analysis='vs5_fMRI_pca', mode=args.mode, pairing=pairing,
                                              configuration=cfg, inputs=inputs))
+                if destination.exists():
+                    archive_result(destination)
                 staging.rename(destination)
             print(destination, flush=True)
 
