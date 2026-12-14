@@ -178,7 +178,7 @@ def write_manifest(folder, payload):
     (folder / 'manifest.json').write_text(json.dumps(dict(payload, status='complete', outputs=outputs), indent=2, allow_nan=False) + '\n')
 
 
-def verify_manifest(folder, expected=None):
+def verify_manifest(folder, expected=None, allow_code_changes=False):
     folder = Path(folder)
     manifest = json.loads((folder / 'manifest.json').read_text())
     if manifest.get('status') != 'complete' or (expected is not None and manifest.get('signature') != expected):
@@ -191,6 +191,13 @@ def verify_manifest(folder, expected=None):
         keys = ('path', 'size', 'sha256') if 'sha256' in record else ('path', 'size', 'mtime_ns')
         changed = [key for key in keys if current.get(key) != record.get(key)]
         if changed:
+            path = Path(record['path']).resolve()
+            if (allow_code_changes and 'sha256' in record and path.suffix == '.py'
+                    and path.parent == Path(__file__).resolve().parent):
+                import warnings
+                warnings.warn(f'Viewing saved results made with different analysis code: {path}. '
+                              'No refit is performed.', stacklevel=2)
+                continue
             raise ValueError(f'Input changed ({", ".join(changed)}): {record["path"]}; rerun the analysis.')
     for record in manifest['outputs']:
         path = folder / record['path']
