@@ -323,6 +323,45 @@ def fit_average_pca(subjects, features, grid, parameters, destination, step_seco
     (destination / 'interpretation.json').write_text(json.dumps(interpretation, indent=2))
 
 
+def load_existing_estimates(folder):
+    """Validate saved estimates, allowing recorded upstream code revisions.
+
+    Explicit PCA modes consume historical estimates, rather than asserting that
+    today's estimation code would reproduce them. Raw inputs and output sizes
+    retain the cache manifest's validation rules. Original manifests are intact.
+    """
+    import warnings
+    subjects = pd.read_csv(Path(folder) / 'subjects.csv', dtype={'fmri_subject': str})
+    upstream = {Path(__file__).with_name(name).resolve() for name in (
+        'vs5_fMRI_BOLD_estimation.py', 'vs5_0_utils_fmri.py',
+        'vs5_0_utils_config.py', 'vs5_estimate_HRF.py')}
+    revisions = []
+    for row in subjects.itertuples(index=False):
+        cache = Path(row.cache)
+        manifest = json.loads((cache / 'manifest.json').read_text())
+        if manifest.get('status') != 'complete':
+            raise ValueError(f'Incomplete estimation cache: {cache}')
+        for record in manifest.get('inputs', []):
+            path = Path(record['path'])
+            current = file_record(path, 'sha256' in record)
+            keys = ('path', 'size', 'sha256') if 'sha256' in record else ('path', 'size', 'mtime_ns')
+            if all(current.get(key) == record.get(key) for key in keys):
+                continue
+            if path.resolve() not in upstream or 'sha256' not in record:
+                raise ValueError(f'Estimation data input changed: {path}')
+            revisions.append(dict(fmri_subject=row.fmri_subject, cache=str(cache),
+                                  recorded=record, current=current))
+        for record in manifest['outputs']:
+            path = cache / record['path']
+            if not path.is_file() or path.stat().st_size != record['size']:
+                raise ValueError(f'Missing/incomplete estimation output: {path}')
+    if revisions:
+        names = sorted({Path(r['recorded']['path']).name for r in revisions})
+        warnings.warn('Reusing existing estimates made with different upstream code: '
+                      + ', '.join(names) + '. No estimation refit is performed.', stacklevel=2)
+    return subjects, revisions
+
+
 def main():
     """Explicit modes consume existing estimates only; legacy invocation is retained."""
     import argparse
@@ -354,7 +393,7 @@ def main():
             if destination.exists():
                 raise FileExistsError(f'{destination} already exists; preserve or move it before rerunning.')
             # Load caches directly: never invoke the estimation or HRF pipeline.
-            subjects = load_subject_index(source)
+            subjects, revisions = load_existing_estimates(source)
             features, grid = common_features(subjects)
             with tempfile.TemporaryDirectory(prefix=f'.{pairing}_', dir=root) as temp:
                 staging = Path(temp) / 'result'
@@ -364,6 +403,7 @@ def main():
                     fit_group_pca(subjects, features, grid, cfg['parameters'], staging, 'task')
                     subjects.to_csv(staging / 'subjects.csv', index=False)
                 (staging / 'config_snapshot.json').write_text(json.dumps(cfg, indent=2))
+                (staging / 'estimation_code_revisions.json').write_text(json.dumps(revisions, indent=2))
                 inputs = [file_record(source / 'manifest.json', True), file_record(Path(__file__), True)]
                 inputs += [file_record(Path(row.cache) / 'manifest.json', True) for row in subjects.itertuples(index=False)]
                 write_manifest(staging, dict(analysis='vs5_fMRI_pca', mode=args.mode, pairing=pairing,
