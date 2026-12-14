@@ -184,8 +184,14 @@ def verify_manifest(folder, expected=None):
     if manifest.get('status') != 'complete' or (expected is not None and manifest.get('signature') != expected):
         raise ValueError(f'Incomplete or stale results: {folder}; use --recompute.')
     for record in manifest.get('inputs', []):
-        if file_record(record['path'], 'sha256' in record) != record:
-            raise ValueError(f'Input changed: {record["path"]}; rerun the analysis.')
+        current = file_record(record['path'], 'sha256' in record)
+        # A copied or touched file can have identical content but a new mtime.
+        # Hashed inputs are identified by their contents; large, unhashed
+        # inputs retain the original size/mtime validation.
+        keys = ('path', 'size', 'sha256') if 'sha256' in record else ('path', 'size', 'mtime_ns')
+        changed = [key for key in keys if current.get(key) != record.get(key)]
+        if changed:
+            raise ValueError(f'Input changed ({", ".join(changed)}): {record["path"]}; rerun the analysis.')
     for record in manifest['outputs']:
         path = folder / record['path']
         if not path.is_file() or path.stat().st_size != record['size']:
