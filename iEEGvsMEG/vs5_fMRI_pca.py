@@ -230,13 +230,15 @@ def run_pca(cfg, estimation_folder, destination):
         file_record(Path(row.cache) / 'manifest.json', True) for row in subjects.itertuples(index=False)]
 
 
-def fit_average_pca(subjects, features, grid, parameters, destination, step_seconds=None):
-    """PCA of equally weighted subject means of condition-locked clean BOLD.
+def fit_average_pca(subjects, features, grid, parameters, destination, step_seconds=None, representation='clean'):
+    """PCA of equally weighted subject means of condition-locked BOLD.
 
     Epochs cover [0, 7) seconds; interpolate at native (slowest subject) spacing
     unless explicitly overridden. Incomplete epochs are excluded and reported.
     No baseline subtraction or condition-specific centering is applied.
     """
+    if representation not in ('clean', 'task'):
+        raise ValueError("Average representation must be clean or task.")
     destination = Path(destination)
     blocks = []
     for row in subjects.itertuples(index=False):
@@ -245,7 +247,8 @@ def fit_average_pca(subjects, features, grid, parameters, destination, step_seco
         if len(times) < 2 or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
             raise ValueError(f'{row.fmri_subject}: invalid acquisition times.')
         blocks.append(dict(subject=row.fmri_subject, times=times,
-                           data=np.load(cache / 'clean.npy', mmap_mode='r'),
+                           data=np.load(cache / ('clean.npy' if representation == 'clean' else 'betas.npy'), mmap_mode='r'),
+                           design=np.load(cache / 'design.npy') if representation == 'task' else None,
                            events=pd.read_csv(cache / 'events.csv'),
                            rows=feature_rows(cache, features)))
     step = max(float(np.median(np.diff(b['times']))) for b in blocks) if step_seconds is None else step_seconds
@@ -254,7 +257,7 @@ def fit_average_pca(subjects, features, grid, parameters, destination, step_seco
     lags = np.arange(0., 7., step)
     counts = []
     for b in blocks:
-        if b['data'].shape[0] != len(b['times']):
+        if (b['data'] if representation == 'clean' else b['design']).shape[0] != len(b['times']):
             raise ValueError('Signal and acquisition times differ in length.')
         b['queries'] = []
         for condition in ('old', 'new'):
@@ -278,6 +281,8 @@ def fit_average_pca(subjects, features, grid, parameters, destination, step_seco
         stop = min(start+parameters['feature_chunk'], len(features))
         for b in blocks:
             y = np.asarray(b['data'][:, b['rows'][start:stop]], dtype=float)
+            if representation == 'task':
+                y = b['design'] @ y
             if not np.isfinite(y).all():
                 raise ValueError('Nonfinite nuisance-adjusted signal.')
             for c, (left, right, fraction) in enumerate(b['queries']):
@@ -312,7 +317,8 @@ def fit_average_pca(subjects, features, grid, parameters, destination, step_seco
                         explained_variance_ratio=singular[:k]**2/total,
                         total_variance=total/(len(centered)-1),
                         n_observations=len(centered), n_features=len(features), rank_upper_bound=rank)
-    interpretation = dict(mode='average', representation='nuisance-adjusted BOLD (clean.npy)',
+    interpretation = dict(mode='average', representation=('nuisance-adjusted BOLD (clean.npy)' if representation == 'clean'
+                                          else 'task-reconstructed BOLD (design.npy @ betas.npy)'),
                           epoch_start_seconds=0, epoch_stop_seconds=7, endpoint='exclusive',
                           step_seconds=float(step), conditions=['old', 'new'],
                           averaging='trials within condition within participant, then equal participant average',
@@ -399,6 +405,8 @@ def main():
                 staging = Path(temp) / 'result'
                 if args.mode == 'average':
                     fit_average_pca(subjects, features, grid, cfg['parameters'], staging, args.epoch_step_seconds)
+                    fit_average_pca(subjects, features, grid, cfg['parameters'], staging / 'task',
+                                    args.epoch_step_seconds, representation='task')
                 else:
                     fit_group_pca(subjects, features, grid, cfg['parameters'], staging, 'task')
                     subjects.to_csv(staging / 'subjects.csv', index=False)
