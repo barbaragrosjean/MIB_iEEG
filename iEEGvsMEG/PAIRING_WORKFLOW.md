@@ -188,12 +188,20 @@ participant and condition over the configurable interval (default `[-2.8,21)` s,
 are in-sample descriptive diagnostics; ROI averaging can cancel opposing effects,
 overlapping epochs are dependent, and flat residuals do not validate the HRF.
 
-`vs5_fMRI_coverage_visualization.ipynb` is the sole active vs5 notebook. Select
-`GROUP` at the top. Its three sections show HRF/design/residual controls and PCA
-comparisons; participant OLD/NEW coefficient maps and bilateral ROI heatmaps; and
-complete recording component scores plus spatial weights. All figures are coded
-inline in the notebook. The old implementation and obsolete tests are preserved
-in `OLD/vs5_before_ols/` as historical material.
+Two active notebooks separate HRF evaluation from PCA. Run each from the
+`iEEGvsMEG` directory and select `GROUP` at the top:
+
+- `vs5_HRF_evaluation.ipynb`: HRF/design/residual diagnostics, reconstruction
+  fidelity, participant OLD/NEW coefficient maps, and bilateral ROI heatmaps.
+  It reads saved estimation, PCA feature-mask, and control outputs.
+- `vs5_fMRI_pca.ipynb`: reconstructed-versus-measured PCA comparisons, complete
+  recording and trial-averaged component scores, spatial weights, and ROI polar
+  plots. It reads saved estimation and PCA outputs; missing mean task PCA outputs
+  can be computed from saved designs and beta maps without refitting the HRF.
+
+Each notebook has independent setup cells; neither requires running the other.
+All figures are coded inline. The old implementation and obsolete tests are
+preserved in `OLD/vs5_before_ols/` as historical material.
 
 ### Fixed-fold PLSSVD temporal nulls
 
