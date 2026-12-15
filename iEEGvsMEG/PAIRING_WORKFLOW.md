@@ -193,7 +193,12 @@ Two active notebooks separate HRF evaluation from PCA. Run each from the
 
 - `vs5_HRF_evaluation.ipynb`: HRF/design/residual diagnostics, reconstruction
   fidelity, participant OLD/NEW coefficient maps, and bilateral ROI heatmaps.
-  It reads saved estimation, PCA feature-mask, and control outputs.
+  It reads saved estimation, PCA feature-mask, and control outputs. Its saved HRF
+  lag comparison selects three fits and a bilateral AAL ROI, aligns to original
+  task onsets, and displays regional trajectories, participant residual curves,
+  and participant × voxel epoch-level residual RMSE heatmaps for OLD and NEW.
+  Configure `HRF_LAG_ROOT`, `HRF_LAG_FOLDERS`, and `LAG_SUBJECTS` in that section;
+  all figure code remains inside the notebook.
 - `vs5_fMRI_pca.ipynb`: reconstructed-versus-measured PCA comparisons, complete
   recording and trial-averaged component scores, spatial weights, and ROI polar
   plots. It reads saved estimation and PCA outputs; missing mean task PCA outputs
