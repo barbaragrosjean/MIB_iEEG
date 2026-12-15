@@ -196,9 +196,12 @@ Two active notebooks separate HRF evaluation from PCA. Run each from the
   It reads saved estimation, PCA feature-mask, and control outputs. Its saved HRF
   lag comparison selects three fits and a bilateral AAL ROI, aligns to original
   task onsets, and displays regional trajectories, participant residual curves,
-  and participant × voxel epoch-level residual RMSE heatmaps for OLD and NEW.
-  Configure `HRF_LAG_ROOT`, `HRF_LAG_FOLDERS`, and `LAG_SUBJECTS` in that section;
-  all figure code remains inside the notebook.
+  and participant × bilateral AAL ROI heatmaps of mean voxelwise residual RMSE for OLD and NEW.
+  Run `vs5_vs5_estimate_HRF_functions.py --group order --roi Heschl --output
+  out/vs5_estimate_HRF/lag_summary_order_Heschl.npz` from `iEEGvsMEG` to compute
+  the summaries on the cluster. Set `LAG_SUMMARY_PATH` in the notebook to load
+  the archive; all figure code remains inside the notebook. Use `--subjects`
+  to specify a cohort explicitly and `--help` for lag and epoch options.
 - `vs5_fMRI_pca.ipynb`: reconstructed-versus-measured PCA comparisons, complete
   recording and trial-averaged component scores, spatial weights, and ROI polar
   plots. It reads saved estimation and PCA outputs; missing mean task PCA outputs
