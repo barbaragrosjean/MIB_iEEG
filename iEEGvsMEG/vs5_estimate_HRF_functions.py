@@ -34,14 +34,19 @@ def lag_epoch_statistics(values, times, onsets, offsets):
 
 
 def analyze_lags(lag_root, subjects, lag_folders=None,
-                 epoch_seconds=None, feature_chunk=64, cache_overrides=None):
+                 epoch_seconds=None, feature_chunk=64, cache_overrides=None, min_signal_rms=1e-8):
     """Read saved fits and return aligned curves, ROI RMSE, and provenance.
 
     All selected participants/lags use common atlas-labeled voxels and original
     onsets. Trajectories and heatmap summaries are computed for every bilateral ROI.
-    RMSE is computed per voxel over epochs/time, then averaged within each ROI.
+    RMSE and residual/denoised RMS ratios are computed per voxel over epochs/time,
+    then averaged within each ROI. Normalization uses a fixed first-lag denominator.
+    Voxels with denoised RMS <= min_signal_rms are excluded only from NRMSE;
+    their counts are saved. An ROI with no valid voxels has NRMSE NaN.
     Memory-intensive epoch arrays are restricted to feature_chunk voxels.
     """
+    if not np.isfinite(min_signal_rms) or min_signal_rms < 0:
+        raise ValueError('min_signal_rms must be finite and nonnegative.')
     HRF_LAG_ROOT = Path(lag_root).expanduser().resolve()
     LAG_SUBJECTS = [str(subject) for subject in subjects]
     HRF_LAG_FOLDERS = DEFAULT_FOLDERS if lag_folders is None else lag_folders
@@ -109,6 +114,8 @@ def analyze_lags(lag_root, subjects, lag_folders=None,
     lag_curves = np.zeros((3, len(LAG_SUBJECTS), 2, len(lag_roi_names), len(lag_offsets)))
     lag_measured_curves = np.zeros((len(LAG_SUBJECTS), 2, len(lag_roi_names), len(lag_offsets)))
     lag_roi_rmse = np.zeros((3, len(LAG_SUBJECTS), 2, len(lag_roi_names)))
+    lag_roi_nrmse_sum = np.zeros_like(lag_roi_rmse)
+    lag_nrmse_valid_counts = np.zeros((len(LAG_SUBJECTS), 2, len(lag_roi_names)), dtype=int)
     lag_audit_rows = []
 
     for si, subject_id in enumerate(LAG_SUBJECTS):
@@ -153,12 +160,23 @@ def analyze_lags(lag_root, subjects, lag_folders=None,
                     predicted_mean, _, _ = lag_epoch_statistics(predicted, times, onsets, lag_offsets)
                     if li == 0:
                         measured_mean, _, _ = lag_epoch_statistics(measured, times, onsets, lag_offsets)
+                    # Always normalize with the FIRST lag's denoised signal.
+                    # Epoch-level mean squares preserve variance lost in trial averaging.
+                    _, measured_ms, _ = lag_epoch_statistics(baseline, times, onsets, lag_offsets)
+                    signal_rms = np.sqrt(measured_ms)
+                    valid = signal_rms > min_signal_rms
+                    voxel_nrmse = np.divide(np.sqrt(residual_ms), signal_rms,
+                                             out=np.zeros_like(signal_rms), where=valid)
                     # Average voxelwise RMSE, rather than taking RMSE of the ROI mean.
                     voxel_rmse = np.sqrt(residual_ms)
                     for ri, name in enumerate(lag_roi_names):
                         mask = lag_voxel_labels[first:last] == name
                         count = len(lag_roi_indices[name])
                         lag_roi_rmse[li, si, ci, ri] += voxel_rmse[mask].sum()/count
+                        valid_roi = mask & valid
+                        lag_roi_nrmse_sum[li, si, ci, ri] += voxel_nrmse[valid_roi].sum()
+                        if li == 0:
+                            lag_nrmse_valid_counts[si, ci, ri] += int(valid_roi.sum())
                         lag_curves[li, si, ci, ri] += predicted_mean[:, mask].sum(axis=1)/count
                         if li == 0:
                             lag_measured_curves[si, ci, ri] += measured_mean[:, mask].sum(axis=1)/count
@@ -166,6 +184,18 @@ def analyze_lags(lag_root, subjects, lag_folders=None,
                         lag_audit_rows.append(dict(lag_seconds=lag, fmri_subject=subject_id, condition=condition,
                                                    n_events=len(onsets), n_complete_epochs=int(retained.sum()),
                                                    n_boundary_excluded=int((~retained).sum()), n_voxels=len(rows)))
+    lag_roi_nrmse = np.divide(lag_roi_nrmse_sum, lag_nrmse_valid_counts[None, ...],
+                               out=np.full_like(lag_roi_nrmse_sum, np.nan),
+                               where=lag_nrmse_valid_counts[None, ...] > 0)
+    lag_nrmse_excluded_counts = lag_roi_counts.to_numpy()[None, None, :] - lag_nrmse_valid_counts
+    normalization_audit = pd.DataFrame([
+        dict(fmri_subject=subject, condition=condition, bilateral_roi=roi,
+             n_valid_voxels=int(lag_nrmse_valid_counts[si, ci, ri]),
+             n_excluded_voxels=int(lag_nrmse_excluded_counts[si, ci, ri]))
+        for si, subject in enumerate(LAG_SUBJECTS)
+        for ci, condition in enumerate(lag_conditions)
+        for ri, roi in enumerate(lag_roi_names)])
+    print(normalization_audit.to_string(index=False))
     lag_residual_curves = lag_measured_curves[None, ...] - lag_curves
     lag_epoch_audit = pd.DataFrame(lag_audit_rows)
     print(f'{len(LAG_SUBJECTS)} participants; trajectories saved for every bilateral ROI')
@@ -194,7 +224,12 @@ def analyze_lags(lag_root, subjects, lag_folders=None,
         'cache_overrides_json': np.asarray(json.dumps([
             dict(lag_seconds=lag, fmri_subject=subject, cache=str(Path(cache).expanduser().resolve()))
             for (lag, subject), cache in LAG_CACHE_OVERRIDES.items()])),
-        'schema_version': np.asarray(2),
+        'lag_roi_nrmse': lag_roi_nrmse,
+        'lag_nrmse_valid_counts': lag_nrmse_valid_counts,
+        'lag_nrmse_excluded_counts': lag_nrmse_excluded_counts,
+        'min_signal_rms': np.asarray(min_signal_rms),
+        'normalization_audit_json': np.asarray(normalization_audit.to_json(orient='records')),
+        'schema_version': np.asarray(3),
     }
     return result
 
@@ -226,6 +261,8 @@ def main(argv=None):
     parser.add_argument('--epoch-start', type=float, default=-2.8)
     parser.add_argument('--epoch-stop', type=float, default=21.0, help='Exclusive endpoint.')
     parser.add_argument('--epoch-step', type=float, default=1.4)
+    parser.add_argument('--min-signal-rms', type=float, default=1e-8,
+                        help='Exclude voxels with denoised epoch RMS <= this value in signal units (default: 1e-8).')
     parser.add_argument('--feature-chunk', type=int, default=64)
     parser.add_argument('--cache-overrides', type=Path,
                         help='JSON list of {lag_seconds, fmri_subject, cache} records.')
@@ -247,7 +284,7 @@ def main(argv=None):
             parser.error('Duplicate participant/lag cache overrides.')
     result = analyze_lags(args.lag_root, subjects, dict(zip(args.lags, args.folders)),
                           np.arange(args.epoch_start, args.epoch_stop, args.epoch_step),
-                          args.feature_chunk, overrides)
+                          args.feature_chunk, overrides, args.min_signal_rms)
     print(f'Saved lag summary: {save_lag_summary(result, args.output)}', flush=True)
 
 
