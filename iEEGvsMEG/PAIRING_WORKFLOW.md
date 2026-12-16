@@ -219,3 +219,53 @@ preserved in `OLD/vs5_before_ols/` as historical material.
 The fit folders retain `none/iteration_000` and `<null>/iteration_000` through `iteration_099`. Metadata records the actual iteration counts, the CV design, and the requested null count. Comparison tables keep the single observed result once; they broadcast it only when calculating null-minus-observed differences. Full split audits must agree before comparison. Legacy repeated-CV output remains supported with `cv_design: "repeated"` and `n_iterations`. Resuming with changed design/options is rejected; old fit outputs require explicit recomputation, followed by evaluation, PCA, permutation comparison, and selection.
 
 Component selection uses `selection_rule: "fixed_null_quantile"`: retain the leading rank prefix whose observed held-out fold-mean signed covariance strictly exceeds the per-rank 95th null percentile, floored at zero. The displayed exceedance fraction is diagnostic, not the former repeated-split support rule. Selection is descriptive and has no multiple-comparison correction. The evaluation notebook retains match/order/random modes, distinguishes fold SD from pairing SD/SEM, and labels unavailable within-fold PCA SD for the sole observed fit.
+
+
+### Final measured-fMRI PCA and individual-trial correlations
+
+`vs5_fMRI_final.py` runs `match`, `order`, and `random_001`–`random_020` by
+reading the demographic pairing CSVs in `out/vs0_pairs`. Run from the project root:
+
+```bash
+python -u iEEGvsMEG/vs5_fMRI_final.py
+```
+
+It reuses compatible unshifted `clean.npy` estimates in
+`out/vs5_fMRI_BOLD_estimation/shared/subjects`; missing estimates use the existing
+estimator. `--existing-only` forbids estimation and fails for missing caches.
+`--shared-root` accepts either the shared directory or its `subjects` directory.
+`--cache-overrides` accepts a JSON subject-ID-to-cache-directory mapping when
+multiple compatible revisions exist. `--dry-run` prints all requested cohorts
+without reading BOLD or creating analysis output. No requested group or
+participant is silently omitted.
+
+PCA uses nuisance-adjusted measured BOLD, participant temporal centering, common
+MNI voxels, and equal-participant covariance weighting by default. It retains
+all positive modes supported above the saved observation-Gram roundoff threshold;
+there is no requested component count or explained-variance cutoff. This exact
+full-rank decomposition needs a dense scan × scan Gram matrix. Feature chunks
+bound recording allocations, but eigendecomposition still requires RAM;
+`--max-gram-gb` controls a conservative workspace guard (default 16 GiB).
+
+Scores are unweighted projections in original signal units. Individual trials
+are extracted after PCA over integer scan offsets in `[0, 10)` seconds, aligned
+to the nearest acquired volume (ties earlier), without interpolation or trial
+averaging. Boundary-incomplete epochs are audited and excluded. Recordings must
+have uniform, matching TRs. OLD and NEW remain labeled in the pooled trial table.
+Pearson correlations across acquired epoch samples include within- and
+between-participant trials; constant epochs produce NaN rows and columns.
+Overlapping epochs remain dependent; no significance test is performed.
+
+Results are saved under `out/vs5_fMRI_final`. Identical sorted fMRI cohorts share
+numeric output under `_cohorts/<signature>`; each group folder contains its own
+participant/trial correspondence and `results.json` pointing to the numeric
+folder. Numeric outputs include `weights.npy` (voxel × component), `scores.npy`
+(scan × component), voxel metadata, PCA variance, recording boundaries, epoch
+scan indices, and `correlations.json` indexing component-chunk `.npy` arrays
+(component × trial × trial). `--component-chunk` and `--trial-chunk` bound
+correlation calculations; chunking does not reduce total disk requirements.
+Completed results are reused; `--recompute` archives and replaces final outputs.
+
+`vs5_fMRI_final.ipynb` only loads the correlation chunks and trial metadata using
+inline code. Arrays remain memory-mapped; it does not concatenate them, plot,
+select components, or recompute analyses.
