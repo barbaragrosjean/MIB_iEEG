@@ -14,6 +14,7 @@ feature projection and correlation output are chunked. Each group has a
 self-contained output folder containing numerical results and correspondence tables.
 """
 from pathlib import Path
+from contextlib import contextmanager
 import argparse
 import json
 import tempfile
@@ -21,11 +22,34 @@ import tempfile
 import numpy as np
 import pandas as pd
 from scipy.linalg import eigh
+from scipy.linalg.blas import dsyrk
 
 from vs0_utils_pairing import PAIRING_IDS, pairing_paths
 from vs5_0_utils_config import (ROOT, file_record, fingerprint, read_config,
                                subject_correspondence, verify_manifest, write_manifest)
 from vs5_0_run_fmri import archive_result, lock
+
+
+@contextmanager
+def group_staging(output, group):
+    """Keep failed staging files without masking the original exception.
+
+    Open memory maps retained by exception tracebacks can prevent deletion on
+    network filesystems. Failed directories are diagnostic artifacts, not resume
+    checkpoints. Successful callers move result/ into the final group folder.
+    """
+    folder = Path(tempfile.mkdtemp(prefix=f'.{group}_', dir=output))
+    try:
+        yield folder
+    except BaseException:
+        print(f'{group}: incomplete files retained in {folder}; '
+              'these are not resumable checkpoints.', flush=True)
+        raise
+    else:
+        try:
+            folder.rmdir()
+        except OSError as error:
+            print(f'Could not remove empty staging directory {folder}: {error}', flush=True)
 
 
 def resolve_estimate(cfg, subject, shared_root, override=None, existing_only=False):
@@ -113,7 +137,7 @@ def fit_all_pca(subjects, destination, settings):
     features, grid = common_features(subjects)
     blocks = recording_blocks(subjects, features, settings['subject_weighting'])
     n, v = blocks[-1]['stop'], len(features)
-    # Conservative allowance for Gram, eigenvectors and eigensolver workspace;
+    # Allowance for Gram, eigenvectors, selection copy and workspace;
     # this is a guard, not a guarantee of total process peak memory.
     estimated_gb = 4 * n*n*8 / 2**30
     if estimated_gb > settings['max_gram_gb']:
@@ -135,16 +159,21 @@ def fit_all_pca(subjects, destination, settings):
             x[block['start']:block['stop']] = (raw-mean)*block['weight']
         return x
 
-    gram = np.zeros((n, n), dtype=np.float64)
+    # Fortran layout allows BLAS/LAPACK to overwrite the input without a
+    # full-sized layout conversion. Only the lower triangle is used below.
+    gram = np.zeros((n, n), dtype=np.float64, order='F')
     for first in range(0, v, settings['feature_chunk']):
         last = min(first+settings['feature_chunk'], v)
         x = centered_chunk(first, last, save_means=True)
-        gram += x @ x.T
+        gram = dsyrk(1., np.asfortranarray(x), beta=1., c=gram,
+                     lower=1, overwrite_c=1)
     del x
     total_scatter = float(np.trace(gram))
     if not np.isfinite(total_scatter) or total_scatter <= 0:
         raise ValueError('No finite measured-signal variance for PCA.')
-    eigenvalues, vectors = eigh(gram, overwrite_a=True, check_finite=False, driver='evd')
+    print('Diagonalizing Gram matrix with lower-workspace LAPACK evr driver.', flush=True)
+    eigenvalues, vectors = eigh(gram, lower=True, overwrite_a=True,
+                               check_finite=False, driver='evr')
     del gram
     threshold = np.finfo(float).eps * max(n, v) * eigenvalues[-1]
     supported = np.flatnonzero(eigenvalues > threshold)[::-1]
@@ -309,7 +338,7 @@ def run_group(group, correspondence, pairing_path, estimates, args, settings):
                 raise ValueError(f'{group}: changed inputs/settings or output layout; use --recompute.')
             print(f'{group}: reusing completed group results in {group_folder}.', flush=True)
             return
-        with tempfile.TemporaryDirectory(prefix=f'.{group}_', dir=args.output) as temp:
+        with group_staging(args.output, group) as temp:
             staging = Path(temp) / 'result'
             staging.mkdir()
             print(f'{group}: computing results for {group_folder}.', flush=True)
