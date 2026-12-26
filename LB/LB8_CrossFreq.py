@@ -1,6 +1,6 @@
 '''
 
-submit_to_cluster -n 2 -q short.q "python -u LB/LB8_CrossFreq.py" --project MINDLAB2021_MEG-TempSeqAges
+submit_to_cluster -n 1 -q short.q -m 64G "python -u LB8_CrossFreq.py" --project MINDLAB2021_MEG-TempSeqAges
 
 '''
 
