@@ -10,8 +10,8 @@ Only clean.npy enters PCA (no task reconstruction or subtraction). By default,
 the smallest leading set explaining at least 95% of total variance is retained
 (--variance-threshold 1 retains all numerically supported modes).
 The observation Gram matrix is dense;
-feature projection and correlation output are chunked. Identical sorted fMRI
-cohorts share numerical outputs, with separate group correspondence tables.
+feature projection and correlation output are chunked. Each group has a
+self-contained output folder containing numerical results and correspondence tables.
 """
 from pathlib import Path
 import argparse
@@ -299,64 +299,55 @@ def run_group(group, correspondence, pairing_path, estimates, args, settings):
     for name in ('vs5_0_utils_fmri.py', 'vs5_0_utils_config.py', 'vs0_utils_pairing.py'):
         source_inputs.append(file_record(ROOT / name, True))
     signature = fingerprint(dict(subjects=subjects.fmri_subject.tolist(), inputs=source_inputs, settings=settings))
-    shared = args.output / '_cohorts' / signature
-    with lock(args.output / '_locks' / f'{signature}.lock'):
-        if shared.exists() and (not args.recompute or signature in args._rebuilt_signatures):
-            verify_manifest(shared)
-            print(f'{group}: reusing identical fMRI cohort results.', flush=True)
-        else:
-            shared.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix='.final_', dir=shared.parent) as temp:
-                staging = Path(temp) / 'result'
-                staging.mkdir()
-                blocks, scores = fit_all_pca(subjects, staging, settings)
-                trials, indices = trial_epochs(blocks, staging, settings['epoch_stop_seconds'])
-                estimate_gb = scores.shape[1]*len(trials)**2*4/2**30
-                print(f'Correlation output: approximately {estimate_gb:.2f} GiB, saved in chunks.', flush=True)
-                save_trial_correlations(scores, indices, staging, settings['component_chunk'], settings['trial_chunk'])
-                (staging / 'interpretation.json').write_text(json.dumps(dict(
-                    representation='nuisance-adjusted measured BOLD; clean.npy; no task subtraction',
-                    centering='separate temporal mean per participant and voxel; no voxel standardization',
-                    weighting=settings['subject_weighting'],
-                    component_selection=('all numerically supported observation-Gram eigenmodes'
-                        if settings['variance_threshold'] == 1 else
-                        'smallest leading set of supported observation-Gram eigenmodes reaching the requested fraction of total variance'),
-                    epoch_window='[0, 10) s by default, sampled as integer scan offsets; no interpolation',
-                    alignment='nearest acquired volume; ties earlier; boundary-incomplete epochs excluded',
-                    conditions='OLD and NEW pooled as individual trials, with labels retained',
-                    correlation='Pearson r across aligned acquired samples, not across voxels',
-                    caveat='Descriptive correlations; overlapping epochs and repeated participant trials are dependent.',
-                    settings=settings), indent=2)+'\n')
-                write_manifest(staging, dict(signature=signature, analysis='vs5_fMRI_final', inputs=source_inputs, settings=settings))
-                del scores, blocks
-                if shared.exists():
-                    archive_result(shared)
-                staging.rename(shared)
-                args._rebuilt_signatures.add(signature)
     group_folder = args.output / group
+    pairing_input = file_record(pairing_path, True)
     with lock(args.output / '_locks' / f'{group}.lock'):
         if group_folder.exists() and not args.recompute:
             old = verify_manifest(group_folder)
-            if old['signature'] != signature or old['inputs'][0] != file_record(pairing_path, True):
-                raise ValueError(f'{group}: changed inputs/settings; use --recompute.')
+            if (old['signature'] != signature or old['inputs'][0] != pairing_input
+                    or old.get('output_layout') != 'self_contained_group'):
+                raise ValueError(f'{group}: changed inputs/settings or output layout; use --recompute.')
+            print(f'{group}: reusing completed group results in {group_folder}.', flush=True)
             return
         with tempfile.TemporaryDirectory(prefix=f'.{group}_', dir=args.output) as temp:
             staging = Path(temp) / 'result'
             staging.mkdir()
+            print(f'{group}: computing results for {group_folder}.', flush=True)
+            blocks, scores = fit_all_pca(subjects, staging, settings)
+            trials, indices = trial_epochs(blocks, staging, settings['epoch_stop_seconds'])
+            estimate_gb = scores.shape[1]*len(trials)**2*4/2**30
+            print(f'Correlation output: approximately {estimate_gb:.2f} GiB, saved in chunks.', flush=True)
+            save_trial_correlations(scores, indices, staging, settings['component_chunk'], settings['trial_chunk'])
+            (staging / 'interpretation.json').write_text(json.dumps(dict(
+                representation='nuisance-adjusted measured BOLD; clean.npy; no task subtraction',
+                centering='separate temporal mean per participant and voxel; no voxel standardization',
+                weighting=settings['subject_weighting'],
+                component_selection=('all numerically supported observation-Gram eigenmodes'
+                    if settings['variance_threshold'] == 1 else
+                    'smallest leading set of supported observation-Gram eigenmodes reaching the requested fraction of total variance'),
+                epoch_window='[0, 10) s by default, sampled as integer scan offsets; no interpolation',
+                alignment='nearest acquired volume; ties earlier; boundary-incomplete epochs excluded',
+                conditions='OLD and NEW pooled as individual trials, with labels retained',
+                correlation='Pearson r across aligned acquired samples, not across voxels',
+                caveat='Descriptive correlations; overlapping epochs and repeated participant trials are dependent.',
+                settings=settings), indent=2)+'\n')
             subjects.to_csv(staging / 'subjects.csv', index=False)
             for name in ('trials.csv', 'epoch_audit.csv'):
-                table = pd.read_csv(shared / name, dtype={'fmri_subject': str})
+                table = pd.read_csv(staging / name, dtype={'fmri_subject': str})
                 table = table.merge(correspondence, on='fmri_subject', how='left', validate='many_to_one', sort=False)
                 table.to_csv(staging / name, index=False)
             (staging / 'results.json').write_text(json.dumps(dict(group=group,
-                numerical_folder=str(Path('..') / '_cohorts' / signature), weights='weights.npy',
+                numerical_folder='.', weights='weights.npy',
                 scores='scores.npy', correlation_index='correlations.json',
-                note='Numerical results are shared only when sorted fMRI identities and settings are identical.'), indent=2)+'\n')
+                note='All numerical results and correspondence tables are stored in this group folder.'), indent=2)+'\n')
             write_manifest(staging, dict(signature=signature, analysis='vs5_fMRI_final',
-                inputs=[file_record(pairing_path, True), file_record(shared / 'manifest.json', True)]))
+                inputs=[pairing_input, *source_inputs], settings=settings,
+                output_layout='self_contained_group'))
+            del scores, blocks
             if group_folder.exists():
                 archive_result(group_folder)
             staging.rename(group_folder)
+            print(f'{group}: saved completed results to {group_folder}.', flush=True)
 
 
 def main(argv=None):
@@ -415,7 +406,6 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=True)
     settings = {name: getattr(args, name) for name in ('subject_weighting', 'feature_chunk', 'component_chunk',
                 'trial_chunk', 'epoch_stop_seconds', 'max_gram_gb', 'variance_threshold')}
-    args._rebuilt_signatures = set()
     for group, (correspondence, path) in groups.items():
         run_group(group, correspondence, path, estimates, args, settings)
 
