@@ -6,8 +6,10 @@ From the project root (cluster):
 
 All 22 demographic pairings are required by default. Existing unshifted clean.npy
 estimates are reused; missing estimates are produced by the existing estimator.
-Only clean.npy enters PCA (no task reconstruction or subtraction). Every
-numerically supported PCA mode is retained. The observation Gram matrix is dense;
+Only clean.npy enters PCA (no task reconstruction or subtraction). By default,
+the smallest leading set explaining at least 95% of total variance is retained
+(--variance-threshold 1 retains all numerically supported modes).
+The observation Gram matrix is dense;
 feature projection and correlation output are chunked. Identical sorted fMRI
 cohorts share numerical outputs, with separate group correspondence tables.
 """
@@ -83,8 +85,23 @@ def recording_blocks(subjects, features, weighting):
     return blocks
 
 
+def retained_component_count(eigenvalues, total_scatter, variance_threshold):
+    """Select leading supported eigenvalues against total, not retained, variance.
+
+    Eigenvalues must be positive and sorted in descending order. A threshold of
+    one explicitly requests every supported mode, excluding numerical zeros.
+    """
+    if variance_threshold == 1:
+        return len(eigenvalues)
+    cumulative = np.cumsum(eigenvalues, dtype=np.float64) / total_scatter
+    count = int(np.searchsorted(cumulative, variance_threshold, side='left')) + 1
+    if count > len(eigenvalues):
+        raise ValueError('Supported PCA modes do not reach the requested variance threshold.')
+    return count
+
+
 def fit_all_pca(subjects, destination, settings):
-    """Exact observation-Gram PCA; retain all modes above numerical precision.
+    """Exact observation-Gram PCA with cumulative variance selection.
 
     X stacks each participant's temporally centered recording, weighted by
     1/sqrt(T_s-1) by default. X X.T = U diag(lambda) U.T; spatial weights are
@@ -136,10 +153,16 @@ def fit_all_pca(subjects, destination, settings):
     if not len(supported):
         raise ValueError('No numerically supported PCA components.')
     eigenvalues = eigenvalues[supported]
+    n_supported = len(supported)
+    k = retained_component_count(eigenvalues, total_scatter, settings['variance_threshold'])
+    eigenvalues = eigenvalues[:k]
+    supported = supported[:k]
     vectors = vectors[:, supported]
     singular = np.sqrt(eigenvalues)
-    k = len(singular)
-    print(f'Retaining all {k} supported components.', flush=True)
+    retained_variance_ratio = float(eigenvalues.sum() / total_scatter)
+    print(f'Retaining {k}/{n_supported} supported components; '
+          f'explained variance {retained_variance_ratio:.6%} '
+          f'(target {settings["variance_threshold"]:.6%}).', flush=True)
     weights = np.lib.format.open_memmap(destination / 'weights.npy', mode='w+',
                                        dtype='float32', shape=(v, k))
     maximum, signs = np.full(k, -1.), np.ones(k)
@@ -167,7 +190,9 @@ def fit_all_pca(subjects, destination, settings):
     denominator = len(blocks) if settings['subject_weighting'] == 'equal_participant' else sum(b['stop']-b['start']-1 for b in blocks)
     np.savez(destination / 'pca.npz', singular_values=singular, explained_variance=eigenvalues/denominator,
              explained_variance_ratio=eigenvalues/total_scatter, total_scatter=total_scatter,
-             numerical_eigenvalue_threshold=threshold, n_components=k, n_observations=n, n_features=v)
+             numerical_eigenvalue_threshold=threshold, n_components=k, n_observations=n, n_features=v,
+             n_supported_components=n_supported, variance_threshold=settings['variance_threshold'],
+             retained_variance_ratio=retained_variance_ratio)
     features.to_csv(destination / 'features.csv', index=False)
     np.savez(destination / 'spatial.npz', shape=grid[0], affine=grid[1])
     pd.DataFrame([{key: b[key] for key in ('subject', 'cache', 'start', 'stop', 'tr', 'weight')}
@@ -292,7 +317,10 @@ def run_group(group, correspondence, pairing_path, estimates, args, settings):
                 (staging / 'interpretation.json').write_text(json.dumps(dict(
                     representation='nuisance-adjusted measured BOLD; clean.npy; no task subtraction',
                     centering='separate temporal mean per participant and voxel; no voxel standardization',
-                    weighting=settings['subject_weighting'], component_selection='all numerically supported observation-Gram eigenmodes',
+                    weighting=settings['subject_weighting'],
+                    component_selection=('all numerically supported observation-Gram eigenmodes'
+                        if settings['variance_threshold'] == 1 else
+                        'smallest leading set of supported observation-Gram eigenmodes reaching the requested fraction of total variance'),
                     epoch_window='[0, 10) s by default, sampled as integer scan offsets; no interpolation',
                     alignment='nearest acquired volume; ties earlier; boundary-incomplete epochs excluded',
                     conditions='OLD and NEW pooled as individual trials, with labels retained',
@@ -344,11 +372,16 @@ def main(argv=None):
     parser.add_argument('--trial-chunk', type=int, default=256)
     parser.add_argument('--epoch-stop-seconds', type=float, default=10.)
     parser.add_argument('--max-gram-gb', type=float, default=16.)
+    parser.add_argument('--variance-threshold', type=float, default=0.95,
+                        help='Fraction of total PCA variance to retain, in (0, 1]; default: 0.95. '
+                             'Use 1 for all numerically supported modes. Does not reduce Gram/eigensolver cost.')
     parser.add_argument('--cache-overrides', type=Path, help='JSON object mapping fMRI subject IDs to signature folders.')
     parser.add_argument('--existing-only', action='store_true', help='Fail if any shared denoised estimate is missing.')
     parser.add_argument('--dry-run', action='store_true', help='Validate pairing files and print cohorts; do not read/fit BOLD.')
     parser.add_argument('--recompute', action='store_true', help='Archive and replace existing final results; estimates are reused.')
     args = parser.parse_args(argv)
+    if not np.isfinite(args.variance_threshold) or not 0 < args.variance_threshold <= 1:
+        parser.error('--variance-threshold must be finite and in (0, 1].')
     for name in ('feature_chunk', 'component_chunk', 'trial_chunk'):
         if getattr(args, name) < 1:
             parser.error(f'--{name.replace("_", "-")} must be positive.')
@@ -381,7 +414,7 @@ def main(argv=None):
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     settings = {name: getattr(args, name) for name in ('subject_weighting', 'feature_chunk', 'component_chunk',
-                'trial_chunk', 'epoch_stop_seconds', 'max_gram_gb')}
+                'trial_chunk', 'epoch_stop_seconds', 'max_gram_gb', 'variance_threshold')}
     args._rebuilt_signatures = set()
     for group, (correspondence, path) in groups.items():
         run_group(group, correspondence, path, estimates, args, settings)
