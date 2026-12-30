@@ -23,11 +23,17 @@ def summarize_correlations(output_root, groups=PAIRING_IDS):
     participants. Nonfinite pairs are excluded; no valid pairs gives NaN.
     Memory mapping and row-wise reduction avoid copying a full trial matrix.
     The producer's correlation index is authoritative for chunk completeness.
+    Existing summary CSVs are loaded unchanged, without recomputing correlations.
     """
     output_root = Path(output_root)
     summaries = {}
     for group in groups:
         folder = output_root / group
+        summary_path = folder / 'component_correlations.csv'
+        if summary_path.exists():
+            summaries[group] = pd.read_csv(summary_path)
+            print(f'{group}: using existing component correlations.', flush=True)
+            continue
         index = json.loads((folder / 'correlations.json').read_text())
         k, nt, nt_again = index['shape']
         if nt != nt_again or k < 1:
@@ -54,7 +60,7 @@ def summarize_correlations(output_root, groups=PAIRING_IDS):
             raise ValueError(f'{group}: missing component chunks.')
         table = pd.DataFrame(rows, columns=['components', 'pearson_score', 'n_valid_pairs'])
         table = table.sort_values('components').reset_index(drop=True)
-        table.to_csv(folder / 'component_correlations.csv', index=False)
+        table.to_csv(summary_path, index=False)
         summaries[group] = table
         print(f'{group}: saved {len(table)} component correlations.', flush=True)
     return summaries
